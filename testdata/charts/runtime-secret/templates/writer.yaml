@@ -60,13 +60,18 @@ spec:
               ns=$(cat $sa/namespace)
               api=https://kubernetes.default.svc/api/v1/namespaces/$ns/secrets
               call() { curl -sf --cacert $sa/ca.crt -H "Authorization: Bearer $(cat $sa/token)" "$@" >/dev/null; }
-              call -X POST -H 'Content-Type: application/json' "$api" \
-                -d "{\"metadata\":{\"name\":\"$NAME\"},\"stringData\":{\"token\":\"0\"}}" || true
+              # The Secret is created inside the loop, not once before it: when that single create
+              # failed (say the API was not reachable yet), every later patch failed with 404 and
+              # the pod could never become Ready.
               i=0
               while true; do
                 i=$((i+1))
                 if call -X PATCH -H 'Content-Type: application/merge-patch+json' "$api/$NAME" \
-                  -d "{\"stringData\":{\"token\":\"$i\"}}"; then touch /tmp/ok; else rm -f /tmp/ok; fi
+                  -d "{\"stringData\":{\"token\":\"$i\"}}"; then touch /tmp/ok; else
+                  rm -f /tmp/ok
+                  call -X POST -H 'Content-Type: application/json' "$api" \
+                    -d "{\"metadata\":{\"name\":\"$NAME\"},\"stringData\":{\"token\":\"$i\"}}" || true
+                fi
                 sleep 0.5
               done
           readinessProbe:
