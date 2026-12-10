@@ -114,6 +114,20 @@ func TestScenariosDoNotWaitAgainForAnInstallThatTimedOut(t *testing.T) {
 	}
 }
 
+// Every scenario whose own install ran out its --wait says which container held it, not only
+// zero-downtime: a readiness probe that never passes leaves no waiting reason and showed nothing.
+func TestScenariosNameTheContainerThatHeldTheInstall(t *testing.T) {
+	results, _ := runAllUnready(t, unreadyPods(""))
+	for _, r := range results {
+		if r.Scenario != "upgrade-without-values" && r.Scenario != "chart-upgrade" {
+			continue
+		}
+		if r.Verdict != Inconclusive || !strings.Contains(r.Summary, "did not install (container web running, not ready)") {
+			t.Errorf("%s: %s (%s), want INCONCLUSIVE naming container web", r.Scenario, r.Verdict, r.Summary)
+		}
+	}
+}
+
 // A first wait can run out while an image is still being pulled, and the next install of the same
 // chart can then succeed from the node's cache: those installs are waited for again.
 func TestScenariosWaitAgainWhileAnImageWasPulling(t *testing.T) {
