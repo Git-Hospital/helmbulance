@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -130,12 +131,19 @@ func writeFile(dir, name string, data []byte) error {
 
 // redact masks every text field of the report. With no Hide func it falls back to redacting the
 // chart's URL, as before. Idempotent, so transcript text the runner already masked is unchanged.
+//
+// It masks copies of the lists: a Report copied by value still shares them with the caller, and
+// the partial report written while a matrix runs would otherwise mask results that
+// matrix.Attribute reads later (review of #177).
 func (r *Report) redact() {
 	hide := r.Hide
 	if hide == nil {
 		r.Chart = execx.RedactURLs(r.Chart)
 		return
 	}
+	r.ValuesFiles = slices.Clone(r.ValuesFiles)
+	r.Commands = slices.Clone(r.Commands)
+	r.Results = cloneResults(r.Results)
 	r.Chart = hide(r.Chart)
 	for i, v := range r.ValuesFiles {
 		r.ValuesFiles[i] = hide(v)
@@ -162,6 +170,25 @@ func (r *Report) redact() {
 			}
 		}
 	}
+}
+
+// cloneResults copies results down to every list and pointer redact writes through.
+func cloneResults(results []scenario.Result) []scenario.Result {
+	out := slices.Clone(results)
+	for i := range out {
+		res := &out[i]
+		if res.PodSecurity != nil {
+			ps := *res.PodSecurity
+			ps.Violations = slices.Clone(ps.Violations)
+			res.PodSecurity = &ps
+		}
+		res.Findings = slices.Clone(res.Findings)
+		for j := range res.Findings {
+			f := &res.Findings[j]
+			f.Evidence, f.Reproduce = slices.Clone(f.Evidence), slices.Clone(f.Reproduce)
+		}
+	}
+	return out
 }
 
 // Markdown renders the report for people.

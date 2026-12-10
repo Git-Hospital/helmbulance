@@ -4,9 +4,11 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
+	"github.com/Git-Hospital/helmbulance/internal/execx"
 	"github.com/Git-Hospital/helmbulance/internal/scenario"
 )
 
@@ -99,6 +101,33 @@ func TestReportJSONHasVerdictAndNoNullLists(t *testing.T) {
 
 // #164: a report written while the run goes on says so, in report.json and report.md, and
 // writing it leaves no temporary file behind.
+// Write masks the report it writes, never the results the caller still holds: writePartial passes
+// a copy of the report, whose lists are shared, and a matrix reads its results again after each
+// partial write (review of #177).
+func TestWriteLeavesTheCallersResultsAlone(t *testing.T) {
+	results := []scenario.Result{{
+		Scenario: "k8s-1.36", Verdict: scenario.Fail, Summary: "no kind Deployment in apps/v1beta2",
+		Findings:    []scenario.Finding{{ID: "HB-K8S-001", Title: "apps", Evidence: []string{"apps/v1beta2"}, Reproduce: []string{"helm install apps"}}},
+		PodSecurity: &scenario.PodSecurity{Level: "baseline", Violations: []string{"pod apps-0"}},
+	}}
+	want := cloneResults(results)
+	r := Report{SchemaVersion: SchemaVersion, Results: results, Commands: []execx.Command{{Line: "helm install apps"}},
+		Hide: func(s string) string { return strings.ReplaceAll(s, "apps", "***") }}
+	commands := r.Commands
+	if err := r.Write(t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(results, want) {
+		t.Errorf("Write changed the caller's results:\n%+v\nwant\n%+v", results, want)
+	}
+	if commands[0].Line != "helm install apps" {
+		t.Errorf("Write changed the caller's commands: %q", commands[0].Line)
+	}
+	if !strings.Contains(r.Results[0].Findings[0].Evidence[0], "***") {
+		t.Errorf("the written report was not masked: %+v", r.Results[0])
+	}
+}
+
 func TestPartialReportSaysItIsNotComplete(t *testing.T) {
 	dir := t.TempDir()
 	r := &Report{SchemaVersion: SchemaVersion, Results: []scenario.Result{{Scenario: "a", Verdict: scenario.Pass}}}
