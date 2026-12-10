@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/Git-Hospital/helmbulance/internal/execx"
+	"github.com/Git-Hospital/helmbulance/internal/matrix"
 	"github.com/Git-Hospital/helmbulance/internal/report"
 	"github.com/Git-Hospital/helmbulance/internal/scenario"
 )
@@ -801,7 +802,7 @@ func TestWritePartial(t *testing.T) {
 	dir := t.TempDir()
 	rep := report.Report{SchemaVersion: report.SchemaVersion, Chart: "./chart"}
 	writePartial(rep, execx.NewSandboxRunner(), time.Now(), []string{"a", "b"},
-		[]scenario.Result{{Scenario: "a", Verdict: scenario.Fail, Summary: "found"}}, dir)
+		[]scenario.Result{{Scenario: "a", Verdict: scenario.Fail, Summary: "found"}}, nil, dir)
 	data, err := os.ReadFile(filepath.Join(dir, "report.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -815,5 +816,28 @@ func TestWritePartial(t *testing.T) {
 	}
 	if got.Results[1].Verdict != scenario.Inconclusive || !strings.HasPrefix(got.Results[1].Summary, "not run yet") {
 		t.Errorf("b: %+v, want INCONCLUSIVE not run yet", got.Results[1])
+	}
+}
+
+// A matrix's partial report goes through matrix.Attribute like the final one: an install that
+// failed on the only version run so far is not yet blamed on that Kubernetes version (review of
+// #177). Without it the partial report.json and SARIF said FAIL HB-K8S-001.
+func TestWritePartialMatrixIsAttributed(t *testing.T) {
+	dir := t.TempDir()
+	rep := report.Report{SchemaVersion: report.SchemaVersion, Chart: "./chart"}
+	failed := scenario.Result{Scenario: "k8s-1.36", Verdict: scenario.Fail, Summary: "the chart did not install",
+		Findings: []scenario.Finding{{ID: "HB-K8S-001", Evidence: []string{"Error: template: chart/templates/x.yaml: nil pointer"}}}}
+	writePartial(rep, execx.NewSandboxRunner(), time.Now(), []string{"k8s-1.36", "k8s-1.37"},
+		[]scenario.Result{failed}, matrix.Attribute, dir)
+	data, err := os.ReadFile(filepath.Join(dir, "report.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got report.Report
+	if err := json.Unmarshal(data, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Verdict != scenario.Inconclusive || len(got.Results[0].Findings) != 0 {
+		t.Errorf("partial matrix report: verdict %s, first result %+v; want INCONCLUSIVE with no HB-K8S-001", got.Verdict, got.Results[0])
 	}
 }

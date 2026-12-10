@@ -230,7 +230,7 @@ func test(args []string) int {
 	rep.Results = runEach(ctx, names, func(i int) scenario.Result {
 		fmt.Printf("▶ %s\n", names[i])
 		return selected[i].Run(ctx, env)
-	}, func(done []scenario.Result) { writePartial(*rep, runner, started, names, done, *out) })
+	}, func(done []scenario.Result) { writePartial(*rep, runner, started, names, done, nil, *out) })
 	rep.Duration = time.Since(started).Round(time.Second).String()
 	rep.Commands = runner.Transcript()
 	rep.Complete = true
@@ -734,7 +734,7 @@ func matrixCmd(args []string) int {
 	rep.Results = runEach(ctx, names, func(i int) scenario.Result {
 		fmt.Printf("▶ Kubernetes %s\n", vs[i])
 		return matrix.Run(ctx, vs[i], opts)
-	}, func(done []scenario.Result) { writePartial(*rep, runner, started, names, done, *out) })
+	}, func(done []scenario.Result) { writePartial(*rep, runner, started, names, done, matrix.Attribute, *out) })
 	attributed := matrix.Attribute(rep.Results)
 	for i, res := range attributed {
 		if res.Verdict != rep.Results[i].Verdict {
@@ -952,13 +952,21 @@ func runEach(ctx context.Context, names []string, step func(i int) scenario.Resu
 
 // writePartial writes the report while the run goes on: the results so far, the steps left as
 // INCONCLUSIVE "not run yet", and Complete false. A CI job limit kills helmbulance without a
-// signal it can act on, and this is then the report that is left (#164). rep is a copy, so the
-// final report is untouched. A failed write is logged and the run goes on.
-func writePartial(rep report.Report, runner *execx.Runner, started time.Time, names []string, done []scenario.Result, dir string) {
+// signal it can act on, and this is then the report that is left (#164). rep is a copy, and
+// Write masks copies of its results, so the run's results and final report are untouched. A
+// failed write is logged and the run goes on.
+//
+// finish, when set, is what the final report does to the results before it is written, such as
+// matrix.Attribute: without it a partial matrix report shows a FAIL the final one would not
+// (review of #177). With versions not run yet it can only lean to INCONCLUSIVE.
+func writePartial(rep report.Report, runner *execx.Runner, started time.Time, names []string, done []scenario.Result, finish func([]scenario.Result) []scenario.Result, dir string) {
 	rep.Results = append([]scenario.Result{}, done...)
 	for _, name := range names[len(done):] {
 		rep.Results = append(rep.Results, scenario.Result{Scenario: name, Verdict: scenario.Inconclusive,
 			Summary: "not run yet: this report was written before the run reached it"})
+	}
+	if finish != nil {
+		rep.Results = finish(rep.Results)
 	}
 	rep.Duration = time.Since(started).Round(time.Second).String()
 	rep.Commands = runner.Transcript()
