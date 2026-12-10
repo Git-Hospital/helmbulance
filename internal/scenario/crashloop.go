@@ -183,9 +183,10 @@ func logStates(log io.Writer, containers []kube.Container) {
 }
 
 // installWaiting names the containers still waiting after an install's `--wait` timed out, such as
-// " (container busybox waiting: ImagePullBackOff)", for the INCONCLUSIVE message: helm's own error
-// only says the deadline passed, not whether an image could not be pulled. It is empty for any
-// other error or when no container waits.
+// " (container busybox waiting: ImagePullBackOff)", and those that run but are not ready, for the
+// INCONCLUSIVE message: helm's own error only says the deadline passed, not whether an image could
+// not be pulled or a readiness probe kept failing. It is empty for any other error or when every
+// container waits for nothing.
 func installWaiting(ctx context.Context, env *Env, ns string, err error) string {
 	if !timedOutWaiting(ctx, err) {
 		return ""
@@ -195,7 +196,7 @@ func installWaiting(ctx context.Context, env *Env, ns string, err error) string 
 	if cerr != nil {
 		return ""
 	}
-	note := kube.WaitingNote(containers, "")
+	note := kube.NotReadyNote(containers)
 	if note == "" {
 		return ""
 	}
