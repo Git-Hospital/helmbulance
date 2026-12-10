@@ -26,13 +26,19 @@ type NetPod struct {
 	// Workload is the kind/name of what runs the pod: a Deployment for a pod of one of its
 	// ReplicaSets, the controlling object otherwise, "" for a bare pod.
 	Workload string
-	Images   []string // of its containers and init containers
-	IPs      []netip.Addr
-	Labels   map[string]string
+	// Images are those of the containers that can listen: the main containers and native
+	// sidecars (init containers with restartPolicy Always). A classic init container has exited,
+	// and a wait-for-db init container on a postgres image would make an app look like a database
+	// (review of #195).
+	Images []string
+	IPs    []netip.Addr
+	Labels map[string]string
 }
 
-// ServiceTarget is one address and port an EndpointSlice of Service lists: where kube-proxy sends
-// that Service's traffic.
+// ServiceTarget is one address and TCP port an EndpointSlice of Service lists: where kube-proxy
+// sends that Service's traffic. Endpoints count whether ready or not: a Service whose targetPort
+// resolves to a port exposes it even while the pod fails its readiness probe. UDP and SCTP ports
+// are left out, since network-isolation discovers and probes TCP listeners only.
 type ServiceTarget struct {
 	Service string
 	Addr    netip.AddrPort
@@ -42,19 +48,23 @@ type ServiceTarget struct {
 type Policy struct {
 	Name     string
 	Selector LabelSelector
-	// Ingress is whether the policy restricts ingress: policyTypes lists Ingress, or is unset,
-	// which Kubernetes reads as Ingress (plus Egress only when the policy has egress rules).
+	// Ingress is whether the policy restricts ingress: policyTypes lists Ingress. The API server
+	// fills policyTypes in on write, so an unset one is only read defensively, as Kubernetes
+	// defaults it: Ingress (plus Egress only when the policy has egress rules).
 	Ingress bool
 }
 
 // LabelSelector is a metav1.LabelSelector.
 type LabelSelector struct {
-	MatchLabels      map[string]string `json:"matchLabels"`
-	MatchExpressions []struct {
-		Key      string   `json:"key"`
-		Operator string   `json:"operator"`
-		Values   []string `json:"values"`
-	} `json:"matchExpressions"`
+	MatchLabels      map[string]string          `json:"matchLabels"`
+	MatchExpressions []LabelSelectorRequirement `json:"matchExpressions"`
+}
+
+// LabelSelectorRequirement is one of a LabelSelector's matchExpressions.
+type LabelSelectorRequirement struct {
+	Key      string   `json:"key"`
+	Operator string   `json:"operator"`
+	Values   []string `json:"values"`
 }
 
 // Matches reports whether labels satisfy s. An empty selector matches every pod, as a
@@ -91,7 +101,7 @@ func (s LabelSelector) Matches(labels map[string]string) bool {
 	return true
 }
 
-// Selecting names the policies that isolate a pod with labels for ingress.
+// Selecting names the policies that isolate a pod with labels for ingress, sorted.
 func (v NetworkView) Selecting(labels map[string]string) []string {
 	var names []string
 	for _, p := range v.Policies {
@@ -99,6 +109,7 @@ func (v NetworkView) Selecting(labels map[string]string) []string {
 			names = append(names, p.Name)
 		}
 	}
+	slices.Sort(names)
 	return names
 }
 
@@ -114,7 +125,8 @@ func (v NetworkView) ServicesAt(addr netip.AddrPort) []string {
 	return names
 }
 
-// ReadNetworkView reads the pods, EndpointSlices and NetworkPolicies of ns.
+// ReadNetworkView reads the pods, EndpointSlices and NetworkPolicies of ns. A pod that already has
+// an IP is kept while its init containers run, so the caller reads this after the release settled.
 func (c *Client) ReadNetworkView(ctx context.Context, ns string) (NetworkView, error) {
 	out, err := c.Runner.Run(ctx, "kubectl", "--kubeconfig", c.Kubeconfig, "--request-timeout", readTimeout, "--namespace", ns,
 		"get", "pods,endpointslices,networkpolicies", "-o", "json")
@@ -142,7 +154,8 @@ type netItem struct {
 			Image string `json:"image"`
 		} `json:"containers"`
 		InitContainers []struct {
-			Image string `json:"image"`
+			Image         string `json:"image"`
+			RestartPolicy string `json:"restartPolicy"`
 		} `json:"initContainers"`
 		// NetworkPolicy
 		PodSelector LabelSelector `json:"podSelector"`
@@ -159,7 +172,8 @@ type netItem struct {
 		Addresses []string `json:"addresses"`
 	} `json:"endpoints"`
 	Ports []struct {
-		Port *int32 `json:"port"`
+		Port     *int32 `json:"port"`
+		Protocol string `json:"protocol"`
 	} `json:"ports"`
 }
 
@@ -189,7 +203,8 @@ func parseNetworkView(out []byte) (NetworkView, error) {
 						continue // an FQDN slice names no pod
 					}
 					for _, p := range item.Ports {
-						if p.Port != nil && *p.Port > 0 && *p.Port < 65536 {
+						tcp := p.Protocol == "" || p.Protocol == "TCP"
+						if tcp && p.Port != nil && *p.Port > 0 && *p.Port < 65536 {
 							v.Services = append(v.Services, ServiceTarget{Service: service, Addr: netip.AddrPortFrom(ip, uint16(*p.Port))})
 						}
 					}
@@ -216,10 +231,12 @@ func netPod(item netItem) (NetPod, bool) {
 		}
 	}
 	if len(p.IPs) == 0 {
-		return NetPod{}, false // not scheduled yet: nothing to probe
+		return NetPod{}, false // no IP yet: nothing to probe
 	}
 	for _, c := range item.Spec.InitContainers {
-		p.Images = append(p.Images, c.Image)
+		if c.RestartPolicy == "Always" {
+			p.Images = append(p.Images, c.Image)
+		}
 	}
 	for _, c := range item.Spec.Containers {
 		p.Images = append(p.Images, c.Image)
