@@ -132,7 +132,9 @@ func (c *Client) waitingNote(ctx context.Context, ns, pod string) string {
 
 // NotReadyNote is WaitingNote for every pod, and also names each container that runs but is not
 // ready, as "; container writer running, not ready". After an install's --wait ran out, that is
-// the container a readiness probe kept out, which no waiting reason shows.
+// the container a readiness probe kept out, which no waiting reason shows. Running init containers
+// are left out, native sidecars (restartPolicy Always) among them: Container does not say which is
+// which, and a classic init container that runs is still starting the pod.
 func NotReadyNote(containers []Container) string {
 	var out []string
 	for _, ct := range containers {

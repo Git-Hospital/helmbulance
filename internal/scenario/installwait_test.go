@@ -47,6 +47,12 @@ func initPods(init, main string) string {
 // never becomes ready, and returns the results and the helm install calls.
 func runAllUnready(t *testing.T, pods string) ([]Result, []string) {
 	t.Helper()
+	return runUnready(t, pods, UpgradeValues{}, ChartUpgrade{}, Rollback{}, ZeroDowntime{}, Reinstall{}, GitopsRender{})
+}
+
+// runUnready is runAllUnready for the scenarios given, in that order, sharing one Env.
+func runUnready(t *testing.T, pods string, scenarios ...Scenario) ([]Result, []string) {
+	t.Helper()
 	bin, dir := t.TempDir(), t.TempDir()
 	for _, name := range []string{"helm", "kubectl"} {
 		if err := os.WriteFile(filepath.Join(bin, name), []byte(fakeUnreadyTools), 0o755); err != nil {
@@ -72,7 +78,7 @@ func runAllUnready(t *testing.T, pods string) ([]Result, []string) {
 		Log: io.Discard,
 	}
 	var results []Result
-	for _, s := range []Scenario{UpgradeValues{}, ChartUpgrade{}, Rollback{}, ZeroDowntime{}, Reinstall{}, GitopsRender{}} {
+	for _, s := range scenarios {
 		results = append(results, s.Run(t.Context(), env))
 	}
 	log, err := os.ReadFile(filepath.Join(dir, "log"))
@@ -116,12 +122,12 @@ func TestScenariosDoNotWaitAgainForAnInstallThatTimedOut(t *testing.T) {
 
 // Every scenario whose own install ran out its --wait says which container held it, not only
 // zero-downtime: a readiness probe that never passes leaves no waiting reason and showed nothing.
+// Each scenario runs alone, so its own install runs instead of being skipped as a repeat (review
+// of #190).
 func TestScenariosNameTheContainerThatHeldTheInstall(t *testing.T) {
-	results, _ := runAllUnready(t, unreadyPods(""))
-	for _, r := range results {
-		if r.Scenario != "upgrade-without-values" && r.Scenario != "chart-upgrade" {
-			continue
-		}
+	for _, s := range []Scenario{UpgradeValues{}, ChartUpgrade{}, Rollback{}, GitopsRender{}} {
+		results, _ := runUnready(t, unreadyPods(""), s)
+		r := results[0]
 		if r.Verdict != Inconclusive || !strings.Contains(r.Summary, "did not install (container web running, not ready)") {
 			t.Errorf("%s: %s (%s), want INCONCLUSIVE naming container web", r.Scenario, r.Verdict, r.Summary)
 		}
