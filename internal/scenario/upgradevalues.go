@@ -319,7 +319,29 @@ func regeneratedAdvice(regenerated []oracle.Change) (impact, fix string) {
 			"`lookup` like any generated value, or let cert-manager issue it. If it is on purpose, " +
 			"make sure every consumer is updated in the same upgrade."
 	}
+	if refs := htpasswdRefs(regenerated); len(refs) > 0 {
+		fix += " " + strings.Join(refs, ", ") + " is an htpasswd line: `htpasswd` draws a new bcrypt " +
+			"salt on every render, and a template cannot check an old hash against the password, so " +
+			"reusing the old line as it is would silently ignore a password change. Keep the password " +
+			"next to it in the Secret and reuse the old line only while that password is unchanged " +
+			"(`lookup` the Secret, compare its `b64dec`'d password with the value), or take both from " +
+			"an existingSecret."
+	}
 	return impact, fix
+}
+
+// htpasswdRefs are the changes whose key is named for an htpasswd file, such as Harbor's
+// REGISTRY_HTPASSWD. The name is all there is to go on: values are never read, and an
+// ingress-nginx basic-auth Secret's "auth" key is not recognised.
+func htpasswdRefs(changes []oracle.Change) []string {
+	var refs []string
+	for _, c := range changes {
+		_, key, _ := strings.Cut(c.Ref, "/")
+		if strings.Contains(strings.ToLower(key), "htpasswd") {
+			refs = append(refs, "`"+c.Ref+"`")
+		}
+	}
+	return refs
 }
 
 // readersBefore are the Secret readers just before the upgrade with the values files, nil when

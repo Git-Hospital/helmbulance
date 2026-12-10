@@ -1,6 +1,7 @@
 package scenario
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/Git-Hospital/helmbulance/internal/oracle"
@@ -142,5 +143,26 @@ func TestSwitchedToNeedsAKeyTheWorkloadStoppedReading(t *testing.T) {
 				t.Errorf("switched = %v, want %v", switched, c.switched)
 			}
 		})
+	}
+}
+
+// HB-UV-001's fix for an htpasswd key says not to reuse the old hash blindly, since a template
+// cannot verify it against a changed password; other keys keep the plain lookup advice, and TLS
+// keeps its own (harbor-helm#2464 has both kinds).
+func TestRegeneratedAdvice(t *testing.T) {
+	htpasswd := oracle.Change{Ref: "harbor-registry-htpasswd/REGISTRY_HTPASSWD", Kind: oracle.Changed}
+	tls := oracle.Change{Ref: "harbor-core/tls.crt", Kind: oracle.Changed}
+	secret := oracle.Change{Ref: "app/secretKey", Kind: oracle.Changed}
+
+	_, fix := regeneratedAdvice([]oracle.Change{tls, htpasswd})
+	if !strings.Contains(fix, "`harbor-registry-htpasswd/REGISTRY_HTPASSWD` is an htpasswd line") ||
+		!strings.Contains(fix, "silently ignore a password change") {
+		t.Errorf("fix with an htpasswd key = %q, want the htpasswd advice naming the key", fix)
+	}
+	if _, fix := regeneratedAdvice([]oracle.Change{secret}); strings.Contains(fix, "htpasswd") || !strings.HasPrefix(fix, "Generate the value only") {
+		t.Errorf("fix with no htpasswd key = %q, want only the lookup advice", fix)
+	}
+	if impact, fix := regeneratedAdvice([]oracle.Change{tls}); !strings.Contains(impact, "new certificates") || !strings.Contains(fix, "cert-manager") {
+		t.Errorf("TLS only: impact %q, fix %q; want the certificate advice", impact, fix)
 	}
 }
