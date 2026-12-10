@@ -48,6 +48,25 @@ var datastores = []datastore{
 	{"ClickHouse", []string{"clickhouse"}, []uint16{8123, 9000}},
 }
 
+// datastoreCompanions are images that only ever run in front of or beside a datastore: a pool or
+// proxy (bitnami/postgresql-ha's pgpool). A chart of a datastore and these is still only the
+// datastore (review of #186).
+var datastoreCompanions = []string{"pgpool", "pgpool2", "pgbouncer", "proxysql", "maxscale"}
+
+// datastoreImage reports whether image runs a datastore or one of its companions, on any port: a
+// ClickHouse keeper or a Kafka exporter in a workload of its own is part of the datastore too.
+func datastoreImage(image string) bool {
+	if imageIs(image, datastoreCompanions) {
+		return true
+	}
+	for _, d := range datastores {
+		if imageIs(image, d.images) {
+			return true
+		}
+	}
+	return false
+}
+
 // datastoreOf names the datastore behind s, or "" when its images and port are not one.
 func datastoreOf(s isolatedSocket) string {
 	for _, d := range datastores {
@@ -99,20 +118,30 @@ func imageIs(image string, names []string) bool {
 // debug or metrics listener the chart did not mean to publish).
 // A datastore port is reported once, as HB-NI-001, whether or not a Service exposes it.
 //
-// A datastore is bundled when it sits next to an app: some workload of the release listens on no
-// datastore port. A chart that is only the datastore (bitnami/postgresql, a Redis with its
-// sentinels) is installed for clients elsewhere, so its Service port reachable from another
-// namespace is what it is for: a note, not HB-NI-001. Its other ports are judged as any other
-// (review of #186).
+// A datastore is bundled when it sits next to an app: some workload of the release, reachable or
+// not, is no part of a datastore (see partOfDatastore). A chart that is only the datastore
+// (bitnami/postgresql, a Redis with its sentinels, postgresql-ha with pgpool) is installed for
+// clients elsewhere, so its Service ports reachable from another namespace are what it is for: one
+// note, not HB-NI-001. Its other ports are judged as any other, so one no Service exposes is still
+// HB-NI-002 (review of #186).
+//
+// It is decided from listening sockets only: an app that listens on nothing, such as a worker,
+// is not seen, and its bundled Redis is then a note. The step that runs this (#182, step 4) can
+// pass the release's workloads to close that gap.
+//
+// The evidence about policies holds only where they are enforced: call this only after the CNI
+// canary passed. hostNetwork pods list the node's sockets and are not subject to NetworkPolicy,
+// so the caller leaves them out.
 func isolationFindings(sockets []isolatedSocket) (findings []Finding, notes []string) {
 	bundled := false
 	for _, s := range sockets {
-		if datastoreOf(s) == "" && !workloadServes(sockets, s) {
+		if !partOfDatastore(sockets, s) {
 			bundled = true
 			break
 		}
 	}
-	var datastoreEv, unexposedEv []string
+	var datastoreEv, unexposedEv, served []string
+	policiesAllow := false
 	for _, s := range sockets {
 		if !s.Reachable {
 			continue
@@ -129,14 +158,14 @@ func isolationFindings(sockets []isolatedSocket) (findings []Finding, notes []st
 			if bundled {
 				exposed := "no Service exposes it"
 				if len(s.Services) > 0 {
-					exposed = "Service " + strings.Join(s.Services, ", ")
+					exposed = "exposed by " + services(s.Services)
 				}
 				datastoreEv = append(datastoreEv, fmt.Sprintf("%s: %s, reachable from another namespace; %s; %s.", where, name, exposed, policy))
+				policiesAllow = policiesAllow || len(s.Policies) > 0
 				continue
 			}
 			if len(s.Services) > 0 {
-				notes = append(notes, fmt.Sprintf("%s: %s, reachable from another namespace through Service %s; the chart is the datastore, so that is how its clients connect",
-					where, name, strings.Join(s.Services, ", ")))
+				served = append(served, fmt.Sprintf("%s (%s, %s)", where, name, services(s.Services)))
 				continue
 			}
 		}
@@ -144,7 +173,18 @@ func isolationFindings(sockets []isolatedSocket) (findings []Finding, notes []st
 			unexposedEv = append(unexposedEv, fmt.Sprintf("%s: reachable from another namespace, though no Service exposes it; %s.", where, policy))
 		}
 	}
+	if n := note("the chart is the datastore, and its clients connect from other namespaces through these Service ports", served); n != "" {
+		notes = append(notes, n)
+	}
 	if len(datastoreEv) > 0 {
+		fix := "Ship a NetworkPolicy that selects the datastore's pods and allows ingress only from the " +
+			"chart's own pods (a podSelector on their labels), and enable it by default: the datastore is " +
+			"bundled for the chart's app, which needs no other client."
+		if policiesAllow {
+			fix = "Narrow the NetworkPolicies that let this traffic in, such as an allowExternal or a missing " +
+				"namespaceSelector, to the chart's own pods (a podSelector on their labels): the datastore is " +
+				"bundled for the chart's app, which needs no other client."
+		}
 		findings = append(findings, Finding{
 			ID:       "HB-NI-001",
 			Title:    "A bundled datastore is reachable from other namespaces",
@@ -152,8 +192,7 @@ func isolationFindings(sockets []isolatedSocket) (findings []Finding, notes []st
 			Evidence: datastoreEv,
 			Impact: "Any pod in the cluster, in any namespace, can connect to the database or broker the chart " +
 				"bundles and try its credentials, or use it freely when it has none.",
-			Fix: "Ship a NetworkPolicy that selects the datastore's pods and allows ingress only from the " +
-				"chart's own pods (a podSelector on their labels), and enable it by default.",
+			Fix: fix,
 		})
 	}
 	if len(unexposedEv) > 0 {
@@ -169,6 +208,20 @@ func isolationFindings(sockets []isolatedSocket) (findings []Finding, notes []st
 		})
 	}
 	return findings, notes
+}
+
+// services names one Service or several.
+func services(names []string) string {
+	if len(names) == 1 {
+		return "Service " + names[0]
+	}
+	return "Services " + strings.Join(names, ", ")
+}
+
+// partOfDatastore reports whether s belongs to a datastore rather than to an app next to it: its
+// workload listens on a datastore port, or one of its images runs a datastore or a companion.
+func partOfDatastore(sockets []isolatedSocket, s isolatedSocket) bool {
+	return workloadServes(sockets, s) || slices.ContainsFunc(s.Images, datastoreImage)
 }
 
 // workloadServes reports whether s belongs to a workload (or bare pod) that also listens on a

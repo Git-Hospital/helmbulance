@@ -54,7 +54,7 @@ func TestIsolationFindings(t *testing.T) {
 	if len(got) != 2 || got[0].ID != "HB-NI-001" || got[1].ID != "HB-NI-002" {
 		t.Fatalf("findings %v, want HB-NI-001 then HB-NI-002", got)
 	}
-	if want := []string{"`StatefulSet/app-redis` (pod `app-redis-0`) port 6379: Redis or Valkey, reachable from another namespace; Service app-redis; no NetworkPolicy selects the pod."}; !reflect.DeepEqual(got[0].Evidence, want) {
+	if want := []string{"`StatefulSet/app-redis` (pod `app-redis-0`) port 6379: Redis or Valkey, reachable from another namespace; exposed by Service app-redis; no NetworkPolicy selects the pod."}; !reflect.DeepEqual(got[0].Evidence, want) {
 		t.Errorf("HB-NI-001 evidence %q, want %q", got[0].Evidence, want)
 	}
 	if got[0].Severity != "high" || got[1].Severity != "medium" {
@@ -112,8 +112,81 @@ func TestIsolationFindingsDatastoreChart(t *testing.T) {
 	if len(got) != 1 || got[0].ID != "HB-NI-002" || !strings.Contains(got[0].Evidence[0], "port 8008") {
 		t.Errorf("findings %v, want only HB-NI-002 for port 8008", got)
 	}
-	if len(notes) != 2 || !strings.Contains(notes[0], "`StatefulSet/pg-primary` (pod `pg-primary-0`) port 5432: PostgreSQL, reachable from another namespace through Service pg; the chart is the datastore") {
-		t.Errorf("notes %q, want one per datastore Service port", notes)
+	want := "the chart is the datastore, and its clients connect from other namespaces through these Service ports: " +
+		"`StatefulSet/pg-primary` (pod `pg-primary-0`) port 5432 (PostgreSQL, Service pg), `StatefulSet/pg-read` (pod `pg-read-0`) port 5432 (PostgreSQL, Service pg-read)"
+	if !reflect.DeepEqual(notes, []string{want}) {
+		t.Errorf("notes %q, want one note for every datastore Service port", notes)
+	}
+}
+
+// A datastore port of a datastore-only chart that no Service exposes is no client port: HB-NI-002,
+// not a note (review of #186: the rule in bc77c19 had no test).
+func TestIsolationFindingsDatastoreChartUnexposedPort(t *testing.T) {
+	got, notes := isolationFindings([]isolatedSocket{
+		{Pod: "cass-0", Workload: "StatefulSet/cass", Images: []string{"cassandra:5"}, Port: 9042, Services: []string{"cass"}, Reachable: true},
+		{Pod: "cass-0", Workload: "StatefulSet/cass", Images: []string{"cassandra:5"}, Port: 7000, Reachable: true},
+	})
+	if len(got) != 1 || got[0].ID != "HB-NI-002" || !strings.Contains(got[0].Evidence[0], "port 7000") {
+		t.Errorf("findings %v, want HB-NI-002 for the unexposed port 7000", got)
+	}
+	if len(notes) != 1 || !strings.Contains(notes[0], "port 9042") {
+		t.Errorf("notes %q, want one for the Service port 9042", notes)
+	}
+}
+
+// An app next to the datastore makes it bundled even when the app's own port is blocked: what
+// decides is what the chart ships, not what is reachable (review of #186).
+func TestIsolationFindingsBundledByAnUnreachableApp(t *testing.T) {
+	got, notes := isolationFindings([]isolatedSocket{
+		{Pod: "web", Workload: "Deployment/web", Images: []string{"example/app"}, Port: 8080, Policies: []string{"web"}},
+		{Pod: "redis-0", Workload: "StatefulSet/redis", Images: []string{"redis:7"}, Port: 6379, Services: []string{"redis", "redis-headless"}, Reachable: true},
+	})
+	if len(got) != 1 || got[0].ID != "HB-NI-001" || len(notes) != 0 {
+		t.Fatalf("findings %v, notes %q; want HB-NI-001 and no note", got, notes)
+	}
+	if !strings.Contains(got[0].Evidence[0], "exposed by Services redis, redis-headless") {
+		t.Errorf("evidence %q, want both Services named", got[0].Evidence[0])
+	}
+}
+
+// A datastore chart's companions are part of the datastore, whatever port they use: a pool in
+// front of PostgreSQL, a ClickHouse keeper or a Kafka exporter in a workload of its own. Their
+// charts are only a datastore, so their client ports are a note (review of #186).
+func TestIsolationFindingsDatastoreCompanions(t *testing.T) {
+	for name, sockets := range map[string][]isolatedSocket{
+		"postgresql-ha": {
+			{Pod: "pg-0", Workload: "StatefulSet/pg", Images: []string{"bitnami/postgresql-repmgr:17"}, Port: 5432, Services: []string{"pg-headless"}, Reachable: true},
+			{Pod: "pgpool-1", Workload: "Deployment/pgpool", Images: []string{"bitnami/pgpool:4"}, Port: 5432, Services: []string{"pg"}, Reachable: true},
+		},
+		"clickhouse with keeper": {
+			{Pod: "ch-0", Workload: "StatefulSet/ch", Images: []string{"clickhouse/clickhouse-server:25"}, Port: 8123, Services: []string{"ch"}, Reachable: true},
+			{Pod: "keeper-0", Workload: "StatefulSet/keeper", Images: []string{"clickhouse/clickhouse-keeper:25"}, Port: 9181, Services: []string{"keeper"}, Reachable: true},
+		},
+		"kafka with exporter": {
+			{Pod: "kafka-0", Workload: "StatefulSet/kafka", Images: []string{"bitnami/kafka:4.0"}, Port: 9092, Services: []string{"kafka"}, Reachable: true},
+			{Pod: "exp-1", Workload: "Deployment/kafka-exporter", Images: []string{"bitnami/kafka-exporter:1.9"}, Port: 9308, Services: []string{"kafka-metrics"}, Reachable: true},
+		},
+	} {
+		if got, notes := isolationFindings(sockets); len(got) != 0 || len(notes) != 1 {
+			t.Errorf("%s: findings %v, notes %q; want no finding and one note", name, got, notes)
+		}
+	}
+}
+
+// When a policy of the chart lets the traffic in, the fix says to narrow it, not to ship one.
+func TestIsolationFindingsFixNamesTheAllowingPolicy(t *testing.T) {
+	sockets := []isolatedSocket{
+		{Pod: "web", Workload: "Deployment/web", Images: []string{"example/app"}, Port: 8080, Services: []string{"web"}},
+		{Pod: "db-0", Workload: "StatefulSet/db", Images: []string{"postgres:17"}, Port: 5432, Services: []string{"db"}, Reachable: true},
+	}
+	got, _ := isolationFindings(sockets)
+	if len(got) != 1 || !strings.HasPrefix(got[0].Fix, "Ship a NetworkPolicy") {
+		t.Fatalf("no policy: findings %v, want a fix that ships one", got)
+	}
+	sockets[1].Policies = []string{"db"}
+	got, _ = isolationFindings(sockets)
+	if len(got) != 1 || !strings.HasPrefix(got[0].Fix, "Narrow the NetworkPolicies") {
+		t.Errorf("an allowing policy: findings %v, want a fix that narrows it", got)
 	}
 }
 
