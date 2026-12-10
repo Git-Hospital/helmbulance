@@ -193,6 +193,10 @@ A run's deadline, Ctrl-C or a SIGTERM to helmbulance (`kill`, `timeout`, `docker
 - **Treatment:** the release with its NetworkPolicies. **Control:** the same release with the chart's NetworkPolicy objects removed for a moment. No values key is needed.
 - **Port discovery:** read `/proc/net/tcp{,6}` from an ephemeral container in each pod's network namespace. `containerPort` is informational only, and the ports that matter are often not declared.
 - **Output:** an access matrix (source namespace × destination port). A finding is raised only for listeners that no Service exposes and for ports of bundled datastores reachable from foreign namespaces. A reachable Service port on its own is not a defect.
+  - `HB-NI-001` (high): a datastore port (a known database or broker image on its usual port) reachable from another namespace, when the datastore is **bundled**: some workload of the release is no part of a datastore. A workload is part of one when it listens on a datastore port, or one of its images runs a datastore or a pool or proxy in front of one (pgpool, pgbouncer, proxysql, maxscale).
+  - A chart that is only a datastore is installed for clients elsewhere: its Service ports reachable from other namespaces are one note, not a finding.
+  - `HB-NI-002` (medium): a port that no Service exposes, reachable from another namespace, in any chart.
+  - Bundling is judged from listening sockets, so an app that listens on nothing (a worker) is not seen. hostNetwork pods are left out: they list the node's sockets, and NetworkPolicy does not apply to them.
 
 **`secret-rotation`** (v0.2).
 - Change one value that flows into a Secret, then upgrade.
