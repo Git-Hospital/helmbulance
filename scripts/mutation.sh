@@ -22,7 +22,13 @@ out=${1:-$(mktemp -d)}
 mkdir -p "$out"
 out=$(cd "$out" && pwd)
 : > "$out/lived.md"
-GOBIN="$out/bin" go install "github.com/go-gremlins/gremlins/cmd/gremlins@$GREMLINS_VERSION"
+# go has no retry of its own: sum.golang.org once answered with a stream error and failed the job
+# (7 December).
+for try in 1 2 3; do
+  GOBIN="$out/bin" go install "github.com/go-gremlins/gremlins/cmd/gremlins@$GREMLINS_VERSION" && break
+  [ "$try" = 3 ] && exit 1
+  sleep 10
+done
 
 # The unit tests must pass as they are. This also builds everything, so that the first run of each
 # package below measures the tests and not a cold build.
