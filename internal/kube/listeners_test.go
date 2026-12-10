@@ -68,6 +68,7 @@ func TestParseListenersEdges(t *testing.T) {
 		"== tcp\n   0: 00000000:ZZ50 00000000:0000 0A",               // a port that is not hex
 		"== tcp6\n   0: 00000000:0050 00000000:0000 0A",              // an IPv4 address in tcp6
 		"== tcp\n   0: 00000000000000000000000000000000:0050 x:0 0A", // an IPv6 address in tcp
+		"== tcp\n   0: 0100007F:2328 00000000:0000 0A\n",             // cut before the tcp6 header
 	} {
 		if got, err := parseListeners(bad); err == nil {
 			t.Errorf("parseListeners(%q) = %v, want an error", bad, got)
@@ -75,8 +76,6 @@ func TestParseListenersEdges(t *testing.T) {
 	}
 }
 
-// Listeners adds a restricted ephemeral container running as nobody, waits for it to finish and
-// reads its log.
 // The script exits 0 when only tcp6 is missing, as on a node booted with ipv6.disable=1, and 1
 // when tcp is (review of #181). It runs here with /proc/net swapped for a directory of fakes.
 func TestListenersScriptOnMissingTables(t *testing.T) {
@@ -110,6 +109,8 @@ func TestListenersScriptOnMissingTables(t *testing.T) {
 	}
 }
 
+// Listeners adds a restricted ephemeral container running as nobody, waits for it to finish and
+// reads its log.
 func TestListeners(t *testing.T) {
 	bin := t.TempDir()
 	calls := filepath.Join(bin, "calls")

@@ -44,8 +44,13 @@ const listenersScript = `echo "== tcp"; cat /proc/net/tcp || exit 1; echo "== tc
 //
 // It runs as an unprivileged user with the restricted profile, so a namespace that enforces the
 // restricted Pod Security level admits it; the socket tables are world-readable. An ephemeral
-// container cannot be removed and stays in the pod's spec until the pod is replaced; it has
-// finished by the time Listeners returns. image needs sh and cat.
+// container cannot be removed and stays in the pod's spec until the pod is replaced; when
+// Listeners succeeds, it has finished. image needs sh and cat.
+//
+// The caller leaves out hostNetwork pods and pods that have finished, as OutsideEndpoints does: a
+// hostNetwork pod's tables are the node's (the kubelet, kube-proxy, etcd on the control plane),
+// which NetworkPolicy does not cover, and a finished pod never starts the container, so Listeners
+// would wait out timeout (review of #181).
 func (c *Client) Listeners(ctx context.Context, ns, pod, image string, timeout time.Duration) ([]Listener, error) {
 	suffix := make([]byte, 4)
 	if _, err := rand.Read(suffix); err != nil {
@@ -134,10 +139,12 @@ const tcpListen = "0A"
 func parseListeners(out string) ([]Listener, error) {
 	var listeners []Listener
 	table := ""
+	headers := map[string]bool{}
 	for _, line := range strings.Split(out, "\n") {
 		line = strings.TrimSpace(line)
 		if t, ok := strings.CutPrefix(line, "== "); ok {
 			table = t
+			headers[t] = true
 			continue
 		}
 		fields := strings.Fields(line)
@@ -158,6 +165,11 @@ func parseListeners(out string) ([]Listener, error) {
 	}
 	if table == "" {
 		return nil, errors.New("no socket table in the output")
+	}
+	// The script prints both headers whenever it exits 0, even with no tcp6 table: an output
+	// without them was cut short or is not the script's (review of #181).
+	if !headers["tcp"] || !headers["tcp6"] {
+		return nil, fmt.Errorf("the output lacks the tcp or tcp6 header, so it is not all of the script's: %q", out)
 	}
 	slices.SortFunc(listeners, func(a, b Listener) int {
 		if a.Port != b.Port {
