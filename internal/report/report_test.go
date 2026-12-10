@@ -145,6 +145,12 @@ func TestPartialReportSaysItIsNotComplete(t *testing.T) {
 	if got["complete"] != false {
 		t.Errorf("complete = %v, want false", got["complete"])
 	}
+	// Reports are read by other users and by upload steps; a temporary file is 0600 until chmod.
+	for _, name := range []string{"report.json", "report.md", "report.sarif"} {
+		if fi, err := os.Stat(filepath.Join(dir, name)); err != nil || fi.Mode().Perm() != 0o644 {
+			t.Errorf("%s: mode %v, %v; want 0644", name, fi.Mode().Perm(), err)
+		}
+	}
 	md, _ := os.ReadFile(filepath.Join(dir, "report.md"))
 	if !strings.Contains(string(md), "written before the run finished") {
 		t.Errorf("report.md does not say it is partial:\n%s", md)
