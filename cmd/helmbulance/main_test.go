@@ -758,7 +758,8 @@ func TestFileSecretsSurvivesASelfReferencingAlias(t *testing.T) {
 	}
 }
 
-// #164: a CI job limit kills helmbulance without a signal it can act on, so nothing is written.
+// #164: a CI job limit kills helmbulance without a signal it can act on, so no cleanup runs and
+// the final report is not written.
 // --run-timeout ends the run from inside: the scenario running is cut short, the rest are "not
 // run" and say why, and the caller still cleans up and writes the report.
 func TestRunTimeoutEndsTheRunAndSaysSo(t *testing.T) {

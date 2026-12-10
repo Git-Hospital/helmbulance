@@ -196,7 +196,7 @@ func (r *Report) Markdown() string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# Helmbulance report: %s\n\n", r.Worst())
 	if !r.Complete {
-		b.WriteString("This report was written before the run finished. Steps marked \"not run yet\" had not started, and the run may have been stopped from outside.\n\n")
+		b.WriteString("This report was written before the run finished. Steps marked \"not run yet\" had not started when it was written: the run may have started the first of them since, and may have been stopped from outside.\n\n")
 	}
 	fmt.Fprintf(&b, "- Chart: `%s`\n", r.Chart)
 	if len(r.ValuesFiles) > 0 {

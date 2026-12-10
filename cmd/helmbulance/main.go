@@ -906,7 +906,8 @@ var errRunTimeout = errors.New("the run reached --run-timeout")
 
 // withRunTimeout bounds ctx by d, or does nothing when d is 0. A CI job limit kills helmbulance
 // without a signal it can act on (the runner signals only the step's shell), so nothing is cleaned
-// up or written; a limit of its own ends the run the way the first Ctrl-C does (#164).
+// up and the final report is not written; a limit of its own ends the run the way the first
+// Ctrl-C does (#164).
 func withRunTimeout(ctx context.Context, d time.Duration) (context.Context, context.CancelFunc) {
 	if d <= 0 {
 		return ctx, func() {}
