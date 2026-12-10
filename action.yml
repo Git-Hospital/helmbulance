@@ -125,11 +125,11 @@ runs:
           kubectl_sha=65691ff77eb6fa44c908b77a1082c9f092c3b9733b5cefabec0d1104890e21a8
           helm_sha=86584a54def73570558f66f5111cc53dfed56689637ae32c1201205d494f54fb
         fi
-        curl -fsSLo "$bin/kind" "https://github.com/kubernetes-sigs/kind/releases/download/v0.33.0/kind-linux-$arch"
+        curl -fsSL --retry 4 --retry-delay 5 --retry-all-errors -o "$bin/kind" "https://github.com/kubernetes-sigs/kind/releases/download/v0.33.0/kind-linux-$arch"
         echo "$kind_sha  $bin/kind" | sha256sum -c -
-        curl -fsSLo "$bin/kubectl" "https://dl.k8s.io/release/v1.37.1/bin/linux/$arch/kubectl"
+        curl -fsSL --retry 4 --retry-delay 5 --retry-all-errors -o "$bin/kubectl" "https://dl.k8s.io/release/v1.37.1/bin/linux/$arch/kubectl"
         echo "$kubectl_sha  $bin/kubectl" | sha256sum -c -
-        curl -fsSLo "$RUNNER_TEMP/helmbulance-helm.tar.gz" "https://get.helm.sh/helm-v4.3.0-linux-$arch.tar.gz"
+        curl -fsSL --retry 4 --retry-delay 5 --retry-all-errors -o "$RUNNER_TEMP/helmbulance-helm.tar.gz" "https://get.helm.sh/helm-v4.3.0-linux-$arch.tar.gz"
         echo "$helm_sha  $RUNNER_TEMP/helmbulance-helm.tar.gz" | sha256sum -c -
         tar -xzf "$RUNNER_TEMP/helmbulance-helm.tar.gz" -C "$RUNNER_TEMP" "linux-$arch/helm"
         mv "$RUNNER_TEMP/linux-$arch/helm" "$bin/helm"
