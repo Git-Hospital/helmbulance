@@ -320,12 +320,16 @@ func regeneratedAdvice(regenerated []oracle.Change) (impact, fix string) {
 			"make sure every consumer is updated in the same upgrade."
 	}
 	if refs := htpasswdRefs(regenerated); len(refs) > 0 {
-		fix += " " + strings.Join(refs, ", ") + " is an htpasswd line: `htpasswd` draws a new bcrypt " +
-			"salt on every render, and a template cannot check an old hash against the password, so " +
-			"reusing the old line as it is would silently ignore a password change. Keep the password " +
-			"next to it in the Secret and reuse the old line only while that password is unchanged " +
-			"(`lookup` the Secret, compare its `b64dec`'d password with the value), or take both from " +
-			"an existingSecret."
+		what := " is an htpasswd line"
+		if len(refs) > 1 {
+			what = " are htpasswd lines"
+		}
+		fix += " " + strings.Join(refs, ", ") + what + ": `htpasswd` draws a new bcrypt salt on every " +
+			"render, and a template cannot check an old hash against the password, so reusing the old " +
+			"line as it is would silently ignore a password change. Reuse it only while the password " +
+			"is unchanged: `lookup` the Secret that already holds the password, compare its `b64dec`'d " +
+			"value with the one in values, and render a new line only when they differ. Or let users " +
+			"pass a precomputed line, or take both from an existingSecret."
 	}
 	return impact, fix
 }

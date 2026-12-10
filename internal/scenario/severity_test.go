@@ -159,6 +159,10 @@ func TestRegeneratedAdvice(t *testing.T) {
 		!strings.Contains(fix, "silently ignore a password change") {
 		t.Errorf("fix with an htpasswd key = %q, want the htpasswd advice naming the key", fix)
 	}
+	other := oracle.Change{Ref: "basic-auth/htpasswd", Kind: oracle.Changed}
+	if _, fix := regeneratedAdvice([]oracle.Change{htpasswd, other}); !strings.Contains(fix, "`basic-auth/htpasswd` are htpasswd lines") {
+		t.Errorf("fix with two htpasswd keys = %q, want both named with \"are\"", fix)
+	}
 	if _, fix := regeneratedAdvice([]oracle.Change{secret}); strings.Contains(fix, "htpasswd") || !strings.HasPrefix(fix, "Generate the value only") {
 		t.Errorf("fix with no htpasswd key = %q, want only the lookup advice", fix)
 	}
