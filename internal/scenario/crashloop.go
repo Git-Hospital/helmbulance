@@ -41,11 +41,26 @@ func timedOutWaiting(ctx context.Context, err error) bool {
 func TimedOutWaiting(ctx context.Context, err error) bool { return timedOutWaiting(ctx, err) }
 
 // StartFailures lists the containers of a release installed just now that crash or cannot start.
-// Every pod is new and has no count from before, so only the waiting reason counts: a container
-// that is only slow, or still pulling its image, is not listed.
+// Every pod is new and has no count from before, so restarts alone do not count: a container that
+// is only slow, or still pulling its image, is not listed. A startFailures waiting reason counts,
+// and so does a container that ended with an error more than once (repeatCrashes): between two
+// crashes it is starting or running, not CrashLoopBackOff, and a read at that moment would miss it
+// (matrix-crashes-on-1-37 under Helm 4 on 10 December: "running, 4 restart(s), last run Error
+// (exit 1)" at all three reads, #169).
 func StartFailures(containers []kube.Container) []string {
-	return crashedSince(containers, nil, nil, false)
+	crashed := crashedSince(containers, nil, nil, false)
+	for _, c := range containers {
+		if !startFailures[c.Waiting] && c.Restarts >= repeatCrashes && c.LastReason != "" && c.LastExit != 0 {
+			crashed = append(crashed, describeContainer(c))
+		}
+	}
+	return crashed
 }
+
+// repeatCrashes is how many restarts, the last one after an error, make a new container one that
+// crashes rather than one that failed once on its first start, as an app waiting for its database
+// does.
+const repeatCrashes = 2
 
 // startFailures are waiting reasons that come from the pod spec the chart renders, not from the
 // cluster: the container crashed, or its command, config or image name cannot work. Image pulls
