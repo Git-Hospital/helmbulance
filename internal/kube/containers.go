@@ -25,6 +25,10 @@ type Container struct {
 	// LastReason is empty when no run has finished.
 	LastReason string
 	LastExit   int
+	// Running is whether the container runs now; Ready whether it passes its readiness probe. A
+	// container that runs but is not ready keeps helm's --wait waiting without any waiting reason.
+	Running bool
+	Ready   bool
 }
 
 // Containers returns the containers and init containers of the pods in ns. Pods that are
@@ -40,7 +44,9 @@ func (c *Client) Containers(ctx context.Context, ns string) ([]Container, error)
 type containerStatus struct {
 	Name         string `json:"name"`
 	RestartCount int    `json:"restartCount"`
+	Ready        bool   `json:"ready"`
 	State        struct {
+		Running *struct{} `json:"running"`
 		Waiting *struct {
 			Reason string `json:"reason"`
 		} `json:"waiting"`
@@ -89,7 +95,7 @@ func parseContainers(out []byte) ([]Container, error) {
 			owner = refs[0].Kind + "/" + refs[0].Name
 		}
 		add := func(s containerStatus, init bool) {
-			c := Container{Pod: item.Metadata.Name, PodUID: item.Metadata.UID, Owner: owner, PodPhase: item.Status.Phase, Name: s.Name, Init: init, Restarts: s.RestartCount}
+			c := Container{Pod: item.Metadata.Name, PodUID: item.Metadata.UID, Owner: owner, PodPhase: item.Status.Phase, Name: s.Name, Init: init, Restarts: s.RestartCount, Running: s.State.Running != nil, Ready: s.Ready}
 			if s.State.Waiting != nil {
 				c.Waiting = s.State.Waiting.Reason
 			}
@@ -122,6 +128,27 @@ func (c *Client) waitingNote(ctx context.Context, ns, pod string) string {
 		return ""
 	}
 	return WaitingNote(containers, pod)
+}
+
+// NotReadyNote is WaitingNote for every pod, and also names each container that runs but is not
+// ready, as "; container writer running, not ready". After an install's --wait ran out, that is
+// the container a readiness probe kept out, which no waiting reason shows. Running init containers
+// are left out, native sidecars (restartPolicy Always) among them: Container does not say which is
+// which, and a classic init container that runs is still starting the pod.
+func NotReadyNote(containers []Container) string {
+	var out []string
+	for _, ct := range containers {
+		switch {
+		case ct.Waiting != "":
+			out = append(out, fmt.Sprintf("container %s waiting: %s", ct.Name, ct.Waiting))
+		case ct.Running && !ct.Ready && !ct.Init:
+			out = append(out, fmt.Sprintf("container %s running, not ready", ct.Name))
+		}
+	}
+	if len(out) == 0 {
+		return ""
+	}
+	return "; " + strings.Join(out, "; ")
 }
 
 // WaitingNote is waitingNote for containers already read; an empty pod covers every pod.

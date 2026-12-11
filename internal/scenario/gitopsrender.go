@@ -48,7 +48,7 @@ func (s GitopsRender) Run(ctx context.Context, env *Env) (res Result) {
 
 	mark := len(env.Runner.Transcript())
 	if err := install(ctx, env, GitopsRender{}.Name(), release, ns, env.Chart); err != nil {
-		return inconclusive(res, "the chart did not install", err)
+		return inconclusive(res, "the chart did not install"+installWaiting(ctx, env, ns, err), err)
 	}
 	secrets := newSecretReader(ctx, env, release, ns)
 	live, err := secrets.snapshot()

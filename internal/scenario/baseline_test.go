@@ -115,3 +115,15 @@ func TestInstallWaitingNamesThePullFailure(t *testing.T) {
 		t.Errorf("installWaiting for another error = %q, want none", got)
 	}
 }
+
+// A pod whose container runs but never passes its readiness probe has no waiting reason; the
+// message still names it, or a timed-out install would not say which container held --wait.
+func TestInstallWaitingNamesAContainerThatIsNotReady(t *testing.T) {
+	pods := `{"items":[{"metadata":{"name":"writer-1"},"status":{"phase":"Running","containerStatuses":[` +
+		`{"name":"writer","ready":false,"state":{"running":{}}}]}}]}`
+	env := fakePodReads(t, pods)
+	timeout := errors.New("Error: INSTALLATION FAILED: context deadline exceeded")
+	if got, want := installWaiting(t.Context(), env, "ns", timeout), " (container writer running, not ready)"; got != want {
+		t.Errorf("installWaiting after a timeout = %q, want %q", got, want)
+	}
+}
