@@ -303,6 +303,51 @@ func withRestarts(res Result, restarted restarts, installCmd, reuseCmd []execx.C
 	return res
 }
 
+// regeneratedAdvice is HB-UV-001's impact and fix for the keys that changed with the same values.
+func regeneratedAdvice(regenerated []oracle.Change) (impact, fix string) {
+	impact = "Every `helm upgrade` replaces these values. Passwords that a database stored at " +
+		"its first start stop matching, and anything encrypted or signed with the old value " +
+		"can no longer be read."
+	fix = "Generate the value only when it does not exist yet: read the current Secret with " +
+		"`lookup` and reuse its value, and add `helm.sh/resource-policy: keep`. `lookup` " +
+		"returns nothing under `helm template` (Argo CD), so also support an existingSecret."
+	if onlyTLS(regenerated) {
+		impact = "Every `helm upgrade` issues new certificates. Anything that trusts the old CA (a " +
+			"webhook's caBundle, a client that pins the CA, a sidecar that cached it) fails until " +
+			"it gets the new one."
+		fix = "If the rotation is not meant to happen on every upgrade, keep the certificate with " +
+			"`lookup` like any generated value, or let cert-manager issue it. If it is on purpose, " +
+			"make sure every consumer is updated in the same upgrade."
+	}
+	if refs := htpasswdRefs(regenerated); len(refs) > 0 {
+		what := " is an htpasswd line"
+		if len(refs) > 1 {
+			what = " are htpasswd lines"
+		}
+		fix += " " + strings.Join(refs, ", ") + what + ": `htpasswd` draws a new bcrypt salt on every " +
+			"render, and a template cannot check an old hash against the password, so reusing the old " +
+			"line as it is would silently ignore a password change. Reuse it only while the password " +
+			"is unchanged: `lookup` the Secret that already holds the password, compare its `b64dec`'d " +
+			"value with the one in values, and render a new line only when they differ. Or let users " +
+			"pass a precomputed line, or take both from an existingSecret."
+	}
+	return impact, fix
+}
+
+// htpasswdRefs are the changes whose key is named for an htpasswd file, such as Harbor's
+// REGISTRY_HTPASSWD. The name is all there is to go on: values are never read, and an
+// ingress-nginx basic-auth Secret's "auth" key is not recognised.
+func htpasswdRefs(changes []oracle.Change) []string {
+	var refs []string
+	for _, c := range changes {
+		_, key, _ := strings.Cut(c.Ref, "/")
+		if strings.Contains(strings.ToLower(key), "htpasswd") {
+			refs = append(refs, "`"+c.Ref+"`")
+		}
+	}
+	return refs
+}
+
 // readersBefore are the Secret readers just before the upgrade with the values files, nil when
 // unknown or when that upgrade did not run.
 func (s UpgradeValues) verdict(ctx context.Context, res Result, installed, reused, filesOnly oracle.SecretSnapshot,
@@ -327,20 +372,7 @@ func (s UpgradeValues) verdict(ctx context.Context, res Result, installed, reuse
 	regenerated, rotated := splitExpected(regenerated, env.ExpectedRotation)
 	if len(regenerated) > 0 {
 		steps := concat(repro, execx.ReproLine(reuseCmd[0].Line))
-		impact := "Every `helm upgrade` replaces these values. Passwords that a database stored at " +
-			"its first start stop matching, and anything encrypted or signed with the old value " +
-			"can no longer be read."
-		fix := "Generate the value only when it does not exist yet: read the current Secret with " +
-			"`lookup` and reuse its value, and add `helm.sh/resource-policy: keep`. `lookup` " +
-			"returns nothing under `helm template` (Argo CD), so also support an existingSecret."
-		if onlyTLS(regenerated) {
-			impact = "Every `helm upgrade` issues new certificates. Anything that trusts the old CA (a " +
-				"webhook's caBundle, a client that pins the CA, a sidecar that cached it) fails until " +
-				"it gets the new one."
-			fix = "If the rotation is not meant to happen on every upgrade, keep the certificate with " +
-				"`lookup` like any generated value, or let cert-manager issue it. If it is on purpose, " +
-				"make sure every consumer is updated in the same upgrade."
-		}
+		impact, fix := regeneratedAdvice(regenerated)
 		res.Findings = append(res.Findings, Finding{
 			ID:        "HB-UV-001",
 			Title:     "Secrets change on every upgrade, even with the same values",
