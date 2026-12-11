@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -16,6 +17,8 @@ import (
 	"time"
 
 	"github.com/Git-Hospital/helmbulance/internal/execx"
+	"github.com/Git-Hospital/helmbulance/internal/matrix"
+	"github.com/Git-Hospital/helmbulance/internal/report"
 	"github.com/Git-Hospital/helmbulance/internal/scenario"
 )
 
@@ -616,7 +619,7 @@ func TestRunEachStopsStartingAfterAnInterrupt(t *testing.T) {
 			cancel() // the interrupt arrives while a runs
 		}
 		return scenario.Result{Scenario: names[i], Verdict: scenario.Pass}
-	})
+	}, nil)
 	if !reflect.DeepEqual(ran, []string{"a"}) {
 		t.Errorf("ran %v, want only a", ran)
 	}
@@ -755,7 +758,8 @@ func TestFileSecretsSurvivesASelfReferencingAlias(t *testing.T) {
 	}
 }
 
-// #164: a CI job limit kills helmbulance without a signal it can act on, so nothing is written.
+// #164: a CI job limit kills helmbulance without a signal it can act on, so no cleanup runs and
+// the final report is not written.
 // --run-timeout ends the run from inside: the scenario running is cut short, the rest are "not
 // run" and say why, and the caller still cleans up and writes the report.
 func TestRunTimeoutEndsTheRunAndSaysSo(t *testing.T) {
@@ -765,7 +769,7 @@ func TestRunTimeoutEndsTheRunAndSaysSo(t *testing.T) {
 	got := runEach(ctx, names, func(i int) scenario.Result {
 		<-ctx.Done() // a scenario that would outlast the limit
 		return scenario.Result{Scenario: names[i], Verdict: scenario.Inconclusive, Summary: "cut short"}
-	})
+	}, nil)
 	if len(got) != 2 || got[0].Summary != "cut short" {
 		t.Fatalf("results %+v, want a's own result first", got)
 	}
@@ -778,5 +782,63 @@ func TestRunTimeoutEndsTheRunAndSaysSo(t *testing.T) {
 	defer cancel()
 	if _, ok := ctx.Deadline(); ok {
 		t.Error("--run-timeout 0 set a deadline")
+	}
+}
+
+// #164: the report is written before the first step and after each step but the last, so a run
+// killed from outside leaves the results it had; the end of the run writes the final one.
+func TestRunEachReportsProgress(t *testing.T) {
+	var seen []int
+	names := []string{"a", "b", "c"}
+	runEach(t.Context(), names, func(i int) scenario.Result {
+		return scenario.Result{Scenario: names[i], Verdict: scenario.Pass}
+	}, func(done []scenario.Result) { seen = append(seen, len(done)) })
+	if !reflect.DeepEqual(seen, []int{0, 1, 2}) {
+		t.Errorf("progress after %v results, want [0 1 2]", seen)
+	}
+}
+
+// The partial report keeps the results so far, marks the rest "not run yet" and is not complete.
+func TestWritePartial(t *testing.T) {
+	dir := t.TempDir()
+	rep := report.Report{SchemaVersion: report.SchemaVersion, Chart: "./chart"}
+	writePartial(rep, execx.NewSandboxRunner(), time.Now(), []string{"a", "b"},
+		[]scenario.Result{{Scenario: "a", Verdict: scenario.Fail, Summary: "found"}}, nil, dir)
+	data, err := os.ReadFile(filepath.Join(dir, "report.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got report.Report
+	if err := json.Unmarshal(data, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Complete || got.Verdict != scenario.Fail || len(got.Results) != 2 {
+		t.Fatalf("partial report: complete=%v verdict=%s results=%+v", got.Complete, got.Verdict, got.Results)
+	}
+	if got.Results[1].Verdict != scenario.Inconclusive || !strings.HasPrefix(got.Results[1].Summary, "not run yet") {
+		t.Errorf("b: %+v, want INCONCLUSIVE not run yet", got.Results[1])
+	}
+}
+
+// A matrix's partial report goes through matrix.Attribute like the final one: an install that
+// failed on the only version run so far is not yet blamed on that Kubernetes version (review of
+// #177). Without it the partial report.json and SARIF said FAIL HB-K8S-001.
+func TestWritePartialMatrixIsAttributed(t *testing.T) {
+	dir := t.TempDir()
+	rep := report.Report{SchemaVersion: report.SchemaVersion, Chart: "./chart"}
+	failed := scenario.Result{Scenario: "k8s-1.36", Verdict: scenario.Fail, Summary: "the chart did not install",
+		Findings: []scenario.Finding{{ID: "HB-K8S-001", Evidence: []string{"Error: template: chart/templates/x.yaml: nil pointer"}}}}
+	writePartial(rep, execx.NewSandboxRunner(), time.Now(), []string{"k8s-1.36", "k8s-1.37"},
+		[]scenario.Result{failed}, matrix.Attribute, dir)
+	data, err := os.ReadFile(filepath.Join(dir, "report.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got report.Report
+	if err := json.Unmarshal(data, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Verdict != scenario.Inconclusive || len(got.Results[0].Findings) != 0 {
+		t.Errorf("partial matrix report: verdict %s, first result %+v; want INCONCLUSIVE with no HB-K8S-001", got.Verdict, got.Results[0])
 	}
 }
