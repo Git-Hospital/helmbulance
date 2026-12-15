@@ -319,18 +319,23 @@ func TestTimedOutWaiting(t *testing.T) {
 	}
 }
 
-// A release installed just now has no count from before: only a waiting reason the chart's pod
-// spec causes is a start failure, never restarts alone or an image pull (#49).
+// A release installed just now has no count from before: a waiting reason the chart's pod spec
+// causes is a start failure, and so is a container that ended with an error at least twice, read
+// between two crashes. Restarts alone, one error on the first start, or an image pull are not (#49).
 func TestStartFailures(t *testing.T) {
 	got := StartFailures([]kube.Container{
 		{Pod: "web-1", PodUID: "1", Owner: "ReplicaSet/web-7d9", Name: "app", Waiting: "CrashLoopBackOff", LastReason: "Error", LastExit: 1, Restarts: 3},
 		{Pod: "web-1", PodUID: "1", Owner: "ReplicaSet/web-7d9", Name: "conf", Init: true, Waiting: "CreateContainerConfigError"},
 		{Pod: "db-0", PodUID: "2", Owner: "StatefulSet/db", Name: "db", Waiting: "ImagePullBackOff"},
 		{Pod: "db-0", PodUID: "2", Owner: "StatefulSet/db", Name: "slow", Restarts: 1},
+		{Pod: "api-1", PodUID: "3", Owner: "ReplicaSet/api-5c4", Name: "api", LastReason: "Error", LastExit: 1, Restarts: 4},
+		{Pod: "api-1", PodUID: "3", Owner: "ReplicaSet/api-5c4", Name: "waitsfordb", LastReason: "Error", LastExit: 1, Restarts: 1},
+		{Pod: "api-1", PodUID: "3", Owner: "ReplicaSet/api-5c4", Name: "exits", LastReason: "Completed", LastExit: 0, Restarts: 5},
 	})
 	want := []string{
 		"pod `web-1` (ReplicaSet/web-7d9), container `app`: CrashLoopBackOff, last run Error (exit 1), 3 restart(s)",
 		"pod `web-1` (ReplicaSet/web-7d9), init container `conf`: CreateContainerConfigError",
+		"pod `api-1` (ReplicaSet/api-5c4), container `api`: last run Error (exit 1), 4 restart(s)",
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("StartFailures = %q, want %q", got, want)

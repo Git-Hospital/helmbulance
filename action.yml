@@ -41,6 +41,12 @@ inputs:
   timeout:
     description: Timeout for each install or upgrade.
     default: 10m
+  run-timeout:
+    description: >-
+      Limit for the whole run, such as 30m. When it is reached, the scenario running is cut short,
+      the rest are not run, and cleanup and the report still happen. Set it about 12m below the
+      job's timeout-minutes; a job limit alone leaves no report. Empty means no limit.
+    default: ""
   report-dir:
     description: Where report.md, report.json and report.sarif are written, relative to the workspace.
     default: helmbulance-report
@@ -119,11 +125,20 @@ runs:
           kubectl_sha=65691ff77eb6fa44c908b77a1082c9f092c3b9733b5cefabec0d1104890e21a8
           helm_sha=86584a54def73570558f66f5111cc53dfed56689637ae32c1201205d494f54fb
         fi
-        curl -fsSLo "$bin/kind" "https://github.com/kubernetes-sigs/kind/releases/download/v0.33.0/kind-linux-$arch"
+        # --retry-all-errors also retries a 403 or 5xx-like code a mirror returns now and then; it
+        # needs curl 7.71, which a self-hosted runner on Ubuntu 20.04 or RHEL 8 does not have.
+        retry=(--retry 4 --retry-delay 5)
+        # Read into a variable, not piped to grep -q: with pipefail, curl killed by SIGPIPE would
+        # make the test fail on a curl that has the flag.
+        curl_help=$(curl --help all 2>/dev/null || true)
+        if [[ $curl_help == *--retry-all-errors* ]]; then
+          retry+=(--retry-all-errors)
+        fi
+        curl -fsSL "${retry[@]}" -o "$bin/kind" "https://github.com/kubernetes-sigs/kind/releases/download/v0.33.0/kind-linux-$arch"
         echo "$kind_sha  $bin/kind" | sha256sum -c -
-        curl -fsSLo "$bin/kubectl" "https://dl.k8s.io/release/v1.37.1/bin/linux/$arch/kubectl"
+        curl -fsSL "${retry[@]}" -o "$bin/kubectl" "https://dl.k8s.io/release/v1.37.1/bin/linux/$arch/kubectl"
         echo "$kubectl_sha  $bin/kubectl" | sha256sum -c -
-        curl -fsSLo "$RUNNER_TEMP/helmbulance-helm.tar.gz" "https://get.helm.sh/helm-v4.3.0-linux-$arch.tar.gz"
+        curl -fsSL "${retry[@]}" -o "$RUNNER_TEMP/helmbulance-helm.tar.gz" "https://get.helm.sh/helm-v4.3.0-linux-$arch.tar.gz"
         echo "$helm_sha  $RUNNER_TEMP/helmbulance-helm.tar.gz" | sha256sum -c -
         tar -xzf "$RUNNER_TEMP/helmbulance-helm.tar.gz" -C "$RUNNER_TEMP" "linux-$arch/helm"
         mv "$RUNNER_TEMP/linux-$arch/helm" "$bin/helm"
@@ -148,6 +163,7 @@ runs:
         TRAFFIC_PATH: ${{ inputs.traffic-path }}
         EXPECTED_ROTATION: ${{ inputs.expected-rotation }}
         TIMEOUT: ${{ inputs.timeout }}
+        RUN_TIMEOUT: ${{ inputs.run-timeout }}
         REPORT_DIR: ${{ inputs.report-dir }}
         FAIL_ON: ${{ inputs.fail-on }}
       run: |
@@ -158,6 +174,7 @@ runs:
         while read -r s; do
           if [ -n "$s" ]; then args+=(--scenario "$s"); fi
         done <<< "$SCENARIOS"
+        if [ -n "$RUN_TIMEOUT" ]; then args+=(--run-timeout "$RUN_TIMEOUT"); fi
         if [ -n "$FROM" ]; then args+=(--from "$FROM"); fi
         if [ -n "$FROM_VERSION" ]; then args+=(--from-version "$FROM_VERSION"); fi
         if [ "$ALLOW_REMOTE" = true ]; then args+=(--allow-remote); fi
