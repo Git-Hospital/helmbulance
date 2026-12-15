@@ -184,11 +184,11 @@ jobs:
           FROM_URL: ${{ matrix.from-url }}
           FROM_SHA256: ${{ matrix.from-sha256 }}
         run: |
-          curl -fsSLo corpus-chart.tgz "$URL"
+          curl -fsSL --retry 4 --retry-delay 5 --retry-all-errors -o corpus-chart.tgz "$URL"
           echo "$SHA256  corpus-chart.tgz" | sha256sum -c -
           # chart-upgrade entries also pin the version they upgrade from.
           if [ -n "$FROM_URL" ]; then
-            curl -fsSLo corpus-from.tgz "$FROM_URL"
+            curl -fsSL --retry 4 --retry-delay 5 --retry-all-errors -o corpus-from.tgz "$FROM_URL"
             echo "$FROM_SHA256  corpus-from.tgz" | sha256sum -c -
           fi
 

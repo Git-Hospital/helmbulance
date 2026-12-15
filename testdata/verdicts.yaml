@@ -796,9 +796,9 @@ cases:
   # Its container exits 1 at start on 1.37 and runs on 1.36, so the install's --wait times out on a
   # crash loop on 1.37 only: HB-K8S-002 there, not INCONCLUSIVE (#49, #78). Its twin is the same
   # chart on 1.36 alone. A crash on every version tested is INCONCLUSIVE, which the unit tests cover.
-  # 2m, not 1m: in CI a 1m wait sometimes ended before the container waited in CrashLoopBackOff, so
-  # none of the three reads saw a crash and 1.37 was INCONCLUSIVE, under Helm 4 and Helm 3 alike
-  # (three runs on 12 November). That fits a slow image pull; the cause is open in its own issue.
+  # A read between two crashes sees the container starting or running, not CrashLoopBackOff, and
+  # 1.37 was INCONCLUSIVE in CI under Helm 4 and Helm 3 (12 November, 10 December). So a new
+  # container that ended with an error twice counts as a crash too, whatever its state (#169).
   - name: matrix-crashes-on-1-37
     pair: k8s-crash
     role: defect
