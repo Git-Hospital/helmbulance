@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -36,6 +37,10 @@ type Report struct {
 	Duration         string            `json:"duration"`
 	Results          []scenario.Result `json:"results"`
 	Commands         []execx.Command   `json:"commands"`
+	// Complete is false in the report written after each step while the run goes on, and true in
+	// the one written at its end. A run killed from outside, such as at a CI job limit, leaves the
+	// last partial report (#164).
+	Complete bool `json:"complete"`
 
 	// Hide masks secret values, URL credentials and local paths. Write applies it to every field,
 	// so nothing reaches report.json or report.md around the runner's masking. It is idempotent.
@@ -87,27 +92,58 @@ func (r *Report) Write(dir string) error {
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(filepath.Join(dir, "report.json"), append(data, '\n'), 0o644); err != nil {
+	if err := writeFile(dir, "report.json", append(data, '\n')); err != nil {
 		return err
 	}
-	if err := os.WriteFile(filepath.Join(dir, "report.md"), []byte(r.Markdown()), 0o644); err != nil {
+	if err := writeFile(dir, "report.md", []byte(r.Markdown())); err != nil {
 		return err
 	}
 	sarif, err := r.SARIF()
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(dir, "report.sarif"), sarif, 0o644)
+	return writeFile(dir, "report.sarif", sarif)
+}
+
+// writeFile replaces dir/name through a temporary file and a rename, so a run killed while it
+// writes leaves the previous file whole, never half of the new one.
+func writeFile(dir, name string, data []byte) error {
+	f, err := os.CreateTemp(dir, "."+name+".*")
+	if err != nil {
+		return err
+	}
+	tmp := f.Name()
+	_, err = f.Write(data)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Chmod(tmp, 0o644)
+	}
+	if err == nil {
+		err = os.Rename(tmp, filepath.Join(dir, name))
+	}
+	if err != nil {
+		_ = os.Remove(tmp)
+	}
+	return err
 }
 
 // redact masks every text field of the report. With no Hide func it falls back to redacting the
 // chart's URL, as before. Idempotent, so transcript text the runner already masked is unchanged.
+//
+// It masks copies of the lists: a Report copied by value still shares them with the caller, and
+// the partial report written while a matrix runs would otherwise mask results that
+// matrix.Attribute reads later (review of #177).
 func (r *Report) redact() {
 	hide := r.Hide
 	if hide == nil {
 		r.Chart = execx.RedactURLs(r.Chart)
 		return
 	}
+	r.ValuesFiles = slices.Clone(r.ValuesFiles)
+	r.Commands = slices.Clone(r.Commands)
+	r.Results = cloneResults(r.Results)
 	r.Chart = hide(r.Chart)
 	for i, v := range r.ValuesFiles {
 		r.ValuesFiles[i] = hide(v)
@@ -136,10 +172,32 @@ func (r *Report) redact() {
 	}
 }
 
+// cloneResults copies results down to every list and pointer redact writes through.
+func cloneResults(results []scenario.Result) []scenario.Result {
+	out := slices.Clone(results)
+	for i := range out {
+		res := &out[i]
+		if res.PodSecurity != nil {
+			ps := *res.PodSecurity
+			ps.Violations = slices.Clone(ps.Violations)
+			res.PodSecurity = &ps
+		}
+		res.Findings = slices.Clone(res.Findings)
+		for j := range res.Findings {
+			f := &res.Findings[j]
+			f.Evidence, f.Reproduce = slices.Clone(f.Evidence), slices.Clone(f.Reproduce)
+		}
+	}
+	return out
+}
+
 // Markdown renders the report for people.
 func (r *Report) Markdown() string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# Helmbulance report: %s\n\n", r.Worst())
+	if !r.Complete {
+		b.WriteString("This report was written before the run finished. Steps marked \"not run yet\" had not started when it was written: the run may have started the first of them since, and may have been stopped from outside.\n\n")
+	}
 	fmt.Fprintf(&b, "- Chart: `%s`\n", r.Chart)
 	if len(r.ValuesFiles) > 0 {
 		fmt.Fprintf(&b, "- Values files: `%s`\n", strings.Join(r.ValuesFiles, "`, `"))

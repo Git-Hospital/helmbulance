@@ -45,7 +45,8 @@ inputs:
     description: >-
       Limit for the whole run, such as 30m. When it is reached, the scenario running is cut short,
       the rest are not run, and cleanup and the report still happen. Set it about 12m below the
-      job's timeout-minutes; a job limit alone leaves no report. Empty means no limit.
+      job's timeout-minutes: a job limit alone leaves only the partial report written after the
+      last scenario that finished, and no cleanup. Empty means no limit.
     default: ""
   report-dir:
     description: Where report.md, report.json and report.sarif are written, relative to the workspace.
