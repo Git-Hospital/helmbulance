@@ -83,7 +83,8 @@ func quoted(v string) []string {
 }
 
 // SetValues returns the values of --set assignments as they may appear in a command's output:
-// as written, unescaped, each item of a {list}, and the quoted forms of each. true, false and null
+// as written, unescaped, each item of a {list}, the quoted forms of each and, for a multi-line
+// value, each line (addLines). true, false and null
 // are left out: Helm turns them into non-strings, and they are not secrets.
 func SetValues(sets []string) []string {
 	var values []string
@@ -93,6 +94,7 @@ func SetValues(sets []string) []string {
 		for _, q := range quoted(v) {
 			add(q)
 		}
+		values = addLines(values, v)
 	}
 	for _, s := range sets {
 		for _, a := range splitAssignments(s) {
@@ -114,7 +116,8 @@ func SetValues(sets []string) []string {
 
 // SecretValues returns values taken from elsewhere (a values file) as they may appear in a
 // command's output, like SetValues: as written and in their quoted forms, without values shorter
-// than minRedact, true, false and null.
+// than minRedact, true, false and null. A multi-line value, such as a PEM key, is also hidden line
+// by line (addLines).
 func SecretValues(values []string) []string {
 	var out []string
 	for _, v := range values {
@@ -122,8 +125,25 @@ func SecretValues(values []string) []string {
 		for _, q := range quoted(v) {
 			out = addSecret(out, q)
 		}
+		out = addLines(out, v)
 	}
 	return out
+}
+
+// addLines appends each line of a multi-line value, trimmed: toYaml and indent print each line
+// with spaces in front, so the whole value never matches (#170). PEM armor lines
+// (-----BEGIN …-----) are not secret and stay readable, and a blank line would hide every run of
+// spaces in the output.
+func addLines(values []string, v string) []string {
+	if !strings.Contains(v, "\n") {
+		return values
+	}
+	for _, line := range strings.Split(v, "\n") {
+		if line = strings.TrimSpace(line); !strings.HasPrefix(line, "-----") {
+			values = addSecret(values, line)
+		}
+	}
+	return values
 }
 
 // addSecret appends v to values unless it is too short to hide, a YAML constant, or there already.
