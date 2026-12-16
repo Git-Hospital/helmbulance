@@ -374,3 +374,23 @@ func TestWaitingNote(t *testing.T) {
 		}
 	}
 }
+
+// A container that runs but fails its readiness probe keeps --wait waiting with no waiting reason;
+// NotReadyNote names it next to the waiting ones. A running init container is still starting the
+// pod, not failing a probe, and a ready one is fine.
+func TestNotReadyNote(t *testing.T) {
+	cs := []Container{
+		{Pod: "a", Name: "app", Waiting: "ImagePullBackOff"},
+		{Pod: "b", Name: "writer", Running: true},
+		{Pod: "b", Name: "sidecar", Running: true, Ready: true},
+		{Pod: "c", Name: "migrate", Init: true, Running: true},
+		{Pod: "d", Name: "done", LastReason: "Completed"},
+	}
+	want := "; container app waiting: ImagePullBackOff; container writer running, not ready"
+	if got := NotReadyNote(cs); got != want {
+		t.Errorf("NotReadyNote = %q, want %q", got, want)
+	}
+	if got := NotReadyNote(cs[2:]); got != "" {
+		t.Errorf("NotReadyNote with every container ready or done = %q, want none", got)
+	}
+}

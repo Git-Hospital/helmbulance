@@ -58,7 +58,7 @@ func (s Rollback) Run(ctx context.Context, env *Env) (res Result) {
 	}
 	mark := len(env.Runner.Transcript())
 	if err := install(ctx, env, Rollback{}.Name(), release, ns, from, "--version", env.FromVersion); err != nil {
-		return inconclusive(res, "the earlier version did not install", err)
+		return inconclusive(res, "the earlier version did not install"+installWaiting(ctx, env, ns, err), err)
 	}
 	repro := []string{execx.ReproLine(env.Runner.Transcript()[mark].Line)}
 	fromV, err := installedFrom(ctx, env, release, ns)

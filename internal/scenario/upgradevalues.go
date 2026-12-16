@@ -48,7 +48,7 @@ func (s UpgradeValues) Run(ctx context.Context, env *Env) (res Result) {
 	}
 	start := len(env.Runner.Transcript())
 	if err := install(ctx, env, UpgradeValues{}.Name(), release, ns, env.Chart); err != nil {
-		return inconclusive(res, "the chart did not install", err)
+		return inconclusive(res, "the chart did not install"+installWaiting(ctx, env, ns, err), err)
 	}
 	installCmd := env.Runner.Transcript()[start:]
 
