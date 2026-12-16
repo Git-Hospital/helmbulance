@@ -1,6 +1,6 @@
 # 0003: Three people: a reviewer joins
 
-**Status:** accepted, 27 October 2026. **Decided by:** Ege, with Kadirhan informed. **Amends:** the working agreement and D7 in [0001](0001-v0.1-path.md).
+**Status:** accepted, 27 October 2026; approval rules amended by [0004](0004-one-maintainer-at-a-time.md) while Ege is the only reviewer. **Decided by:** Ege, with Kadirhan informed. **Amends:** the working agreement and D7 in [0001](0001-v0.1-path.md).
 
 ## Context
 

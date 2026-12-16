@@ -54,7 +54,7 @@ func (s ChartUpgrade) Run(ctx context.Context, env *Env) (res Result) {
 	}
 	mark := len(env.Runner.Transcript())
 	if err := install(ctx, env, ChartUpgrade{}.Name(), release, ns, from, "--version", env.FromVersion); err != nil {
-		return inconclusive(res, "the earlier version did not install", err)
+		return inconclusive(res, "the earlier version did not install"+installWaiting(ctx, env, ns, err), err)
 	}
 	repro := []string{execx.ReproLine(env.Runner.Transcript()[mark].Line)}
 	// fromV is the version helm resolved, which differs from --from-version for a range like ~1.2.

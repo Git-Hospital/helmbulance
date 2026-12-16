@@ -193,6 +193,10 @@ A run's deadline (`--run-timeout`), Ctrl-C or a SIGTERM to helmbulance (`kill`, 
 - **Treatment:** the release with its NetworkPolicies. **Control:** the same release with the chart's NetworkPolicy objects removed for a moment. No values key is needed.
 - **Port discovery:** read `/proc/net/tcp{,6}` from an ephemeral container in each pod's network namespace. `containerPort` is informational only, and the ports that matter are often not declared.
 - **Output:** an access matrix (source namespace × destination port). A finding is raised only for listeners that no Service exposes and for ports of bundled datastores reachable from foreign namespaces. A reachable Service port on its own is not a defect.
+  - `HB-NI-001` (high): a datastore port (a known database or broker image on its usual port) reachable from another namespace, when the datastore is **bundled**: some workload of the release is no part of a datastore. A workload is part of one when it listens on a datastore port, or one of its images runs a datastore or a pool or proxy in front of one (pgpool, pgbouncer, proxysql, maxscale).
+  - A chart that is only a datastore is installed for clients elsewhere: its Service ports reachable from other namespaces are one note, not a finding.
+  - `HB-NI-002` (medium): a port that no Service exposes, reachable from another namespace, in any chart.
+  - Bundling is judged from listening sockets, so an app that listens on nothing (a worker) is not seen. hostNetwork pods are left out: they list the node's sockets, and NetworkPolicy does not apply to them.
 
 **`secret-rotation`** (v0.2).
 - Change one value that flows into a Secret, then upgrade.
@@ -231,7 +235,7 @@ Every finding ID has a fixture pair, a small chart with the defect and a fixed t
 
 - **Formats:**
   - Markdown for people.
-  - JSON with a `schemaVersion` and the overall `verdict`, the worst result of the run (FAIL, then INCONCLUSIVE, then PASS). `test` and `matrix` exit by it, except an interrupted run without a FAIL exits 3 even if its completed results are PASS; `scan` only with `--strict`, since without it a FAIL is a candidate and the exit code is 0. Lists are `[]` when empty, never `null`.
+  - JSON with a `schemaVersion` and the overall `verdict`, the worst result of the run (FAIL, then INCONCLUSIVE, then PASS). `test` and `matrix` exit by it, except an interrupted run without a FAIL exits 3 even if its completed results are PASS; `scan` only with `--strict`, since without it a FAIL is a candidate and the exit code is 0. Lists are `[]` when empty, never `null`. `complete` is `false` in the report written before the first scenario and after each one while the run goes on, with the scenarios left as `INCONCLUSIVE` "not run yet", and `true` in the one written at the end; a report without the field is from before it existed (v0.1.0) and is always final. A run killed from outside, such as at a CI job limit, leaves the last of these. Each file is replaced through a temporary file and a rename, so a kill never leaves half of one (#164).
   - SARIF 2.1.0 (`report.sarif`), written with the other two (#99). Uploading it to code scanning comes in v0.2.
 - **SARIF details:** each finding points at the template line or values key it comes from, because code scanning needs a location. Fingerprints are stable (scenario, resource and key). Findings do not carry a line or key yet, so for now a result points at the chart's `Chart.yaml` when the chart is a directory under the working directory, and has no location otherwise. Its fingerprint hashes the scenario, the finding ID, the chart and which finding with that ID in the scenario it is; the resource and key join it with the locations. Private repositories need GitHub Code Security to show SARIF, so the Markdown report is also offered as a job summary and pull request comment.
 - **Exit codes:** `0` clean, `1` findings, `2` tool error, `3` incomplete (for example, the chart did not install).
