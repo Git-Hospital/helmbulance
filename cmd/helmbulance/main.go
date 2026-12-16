@@ -423,6 +423,8 @@ func secretScalars(n *yaml.Node, parent string, out []string, depth int, seen ma
 			out = secretScalars(n.Alias, parent, out, depth+1, seen)
 		}
 	case yaml.MappingNode:
+		// env: {STRIPE_KEY: …} is the map form of an env list, so its keys are env names (#170).
+		envMap := envMapParents[strings.ToLower(parent)]
 		envSecret := false
 		for i := 0; i+1 < len(n.Content); i += 2 {
 			if k, v := n.Content[i], resolveAlias(n.Content[i+1]); k.Value == "name" && v.Kind == yaml.ScalarNode && envSecretName(v.Value) {
@@ -438,7 +440,7 @@ func secretScalars(n *yaml.Node, parent string, out []string, depth int, seen ma
 			}
 			secret := secretKey(k.Value) || tlsKey(parent, k.Value)
 			switch {
-			case v.Kind == yaml.ScalarNode && (secret || (envSecret && k.Value == "value")):
+			case v.Kind == yaml.ScalarNode && (secret || (envSecret && k.Value == "value") || (envMap && envSecretName(k.Value))):
 				out = append(out, scalarForms(v)...)
 				continue
 			case v.Kind == yaml.SequenceNode && secret:
@@ -447,6 +449,17 @@ func secretScalars(n *yaml.Node, parent string, out []string, depth int, seen ma
 				for _, item := range v.Content {
 					if item = resolveAlias(item); item.Kind == yaml.ScalarNode {
 						out = append(out, scalarForms(item)...)
+					}
+				}
+			case v.Kind == yaml.MappingNode && credentialCollection(k.Value):
+				// So does a map of them by user name, passwords: {alice: …} (#170). Only a plural
+				// key counts: a singular one is a settings block (passwordUpdateJob: {…},
+				// secret: {existingSecret: …, userKey: password}), whose credentials are found by
+				// their own keys. Keys that name a Secret or a key in one stay readable.
+				for j := 0; j+1 < len(v.Content); j += 2 {
+					ck, cv := v.Content[j], resolveAlias(v.Content[j+1])
+					if cv.Kind == yaml.ScalarNode && !referenceKey(ck.Value) && !strings.HasSuffix(strings.ToLower(ck.Value), "key") {
+						out = append(out, scalarForms(cv)...)
 					}
 				}
 			}
@@ -471,14 +484,8 @@ func secretKey(key string) bool {
 		return false
 	}
 	k := strings.ToLower(key)
-	// secretKeys maps keys to the names of keys in a Secret; apiKeys is a list of keys.
-	if strings.HasPrefix(k, "existing") || k == "secretkeys" {
+	if referenceKey(key) {
 		return false
-	}
-	for _, suffix := range []string{"name", "ref", "path", "file", "filename"} {
-		if strings.HasSuffix(k, suffix) {
-			return false
-		}
 	}
 	// Compared without _ and -, so secret_key and secret-access-key are read like secretKey and
 	// secretAccessKey, the S3 names (review of #122). A storage prefix is dropped first, so that
@@ -506,6 +513,22 @@ func secretKey(key string) bool {
 	return true
 }
 
+// referenceKey reports whether a key names a Secret, a key in one or a file rather than holding a
+// secret: existingSecret, secretName, a …Ref, Path or File, secretKeys, which maps keys to the
+// names of keys in a Secret, and key, as in {secretName: …, key: …}.
+func referenceKey(key string) bool {
+	k := strings.ToLower(key)
+	if strings.HasPrefix(k, "existing") || k == "secretkeys" || k == "key" {
+		return true
+	}
+	for _, suffix := range []string{"name", "ref", "path", "file", "filename"} {
+		if strings.HasSuffix(k, suffix) {
+			return true
+		}
+	}
+	return false
+}
+
 // maxValuesDepth bounds how deep secretScalars follows a values file; real ones stay far below it.
 const maxValuesDepth = 1000
 
@@ -529,6 +552,19 @@ func tlsKey(parent, key string) bool {
 	return oracle.KeyClass(parent+"."+key) == oracle.ClassTLS ||
 		(strings.EqualFold(key, "key") && tlsParents[strings.ToLower(parent)])
 }
+
+// credentialCollection reports whether a values key holds credentials by name, as
+// auth.passwords: {alice: …} and tokens: {ci: …} do.
+func credentialCollection(key string) bool {
+	k := strings.ToLower(key)
+	return secretKey(key) && (strings.HasSuffix(k, "passwords") || strings.HasSuffix(k, "tokens"))
+}
+
+// envMapParents are the keys charts put an env map under, name to value: env and extraEnv
+// (grafana, gitlab), envVars, environment (minio) and extraEnvironmentVars (seaweedfs). A wider rule, any map, would hide hosts and image
+// names too, so only these count (#170).
+var envMapParents = map[string]bool{"env": true, "extraenv": true, "envvars": true, "environment": true,
+	"extraenvironmentvars": true}
 
 // envSecretName reports whether an env item's name marks its value as a secret: a credential name
 // such as DB_PASSWORD, or a name that ends in KEY (STRIPE_KEY, AWS_SECRET_ACCESS_KEY). An env
