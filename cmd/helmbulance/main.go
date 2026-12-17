@@ -356,14 +356,15 @@ func refuseMissingTools(tools ...string) bool {
 
 // fileSecrets returns the values in local -f files that a key names as a credential or TLS
 // material, so they are redacted like --set values: helm quotes values back in schema errors, a
-// chart's fail message and Kubernetes "Invalid value" errors. Only the leaf's own key counts
-// (db.password, users[].token, tls.key, apiKey), and an env item {name: DB_PASSWORD, value: …}; a
-// parent such as auth or passwordUpdateJob does not, and keys that name a Secret or a key in one
-// (existingSecret, secretName, secretKeys.*, userPasswordKey) are not secrets. Other values stay
-// readable in error text (image names, hosts, user names). The file is read as YAML nodes, so a
-// repeated key or a non-string key does not hide the rest of it, as it would with yaml.Unmarshal
-// into a map; a file that cannot be read or parsed is skipped, and helm reports it. -f takes a
-// comma list too.
+// chart's fail message and Kubernetes "Invalid value" errors. The leaf's own key counts
+// (db.password, users[].token, tls.key, apiKey), and so do an env item {name: DB_PASSWORD,
+// value: …}, an env map {DB_PASSWORD: …}, a plural credential map {passwords: {alice: …}} and
+// envRenderSecret. A singular parent such as auth or passwordUpdateJob does not, and keys that name
+// a Secret or a key in one (existingSecret, secretName, secretKeys.*, userPasswordKey) are not
+// secrets. Other values stay readable in error text (image names, hosts, user names). The file is
+// read as YAML nodes, so a repeated key or a non-string key does not hide the rest of it, as it
+// would with yaml.Unmarshal into a map; a file that cannot be read or parsed is skipped, and helm
+// reports it. -f takes a comma list too.
 func fileSecrets(files []string) []string {
 	var out []string
 	for _, arg := range files {
@@ -415,8 +416,14 @@ func secretScalars(n *yaml.Node, parent string, out []string, depth int, seen ma
 	}
 	switch n.Kind {
 	case yaml.DocumentNode, yaml.SequenceNode:
+		// An item of tokens: [{name: …, token: …}] is a settings block, not a map of credentials by
+		// name, so it is walked under a parent that credentialCollection does not match.
+		p := parent
+		if n.Kind == yaml.SequenceNode && credentialCollection(parent) {
+			p = parent + "[]"
+		}
 		for _, c := range n.Content {
-			out = secretScalars(c, parent, out, depth+1, seen)
+			out = secretScalars(c, p, out, depth+1, seen)
 		}
 	case yaml.AliasNode:
 		if n.Alias != nil {
@@ -425,6 +432,11 @@ func secretScalars(n *yaml.Node, parent string, out []string, depth int, seen ma
 	case yaml.MappingNode:
 		// env: {STRIPE_KEY: …} is the map form of an env list, so its keys are env names (#170).
 		envMap := envMapParents[strings.ToLower(parent)]
+		// passwords: {alice: …} holds credentials by user name, like the list form (#170). Checked
+		// here, by parent, so a merge key or an alias inside the map counts too (review of #170).
+		credMap := credentialCollection(parent)
+		// grafana's envRenderSecret: {NAME: value} is rendered into a Secret, so every value is one.
+		allSecret := strings.EqualFold(parent, "envRenderSecret")
 		envSecret := false
 		for i := 0; i+1 < len(n.Content); i += 2 {
 			if k, v := n.Content[i], resolveAlias(n.Content[i+1]); k.Value == "name" && v.Kind == yaml.ScalarNode && envSecretName(v.Value) {
@@ -440,7 +452,8 @@ func secretScalars(n *yaml.Node, parent string, out []string, depth int, seen ma
 			}
 			secret := secretKey(k.Value) || tlsKey(parent, k.Value)
 			switch {
-			case v.Kind == yaml.ScalarNode && (secret || (envSecret && k.Value == "value") || (envMap && envSecretName(k.Value))):
+			case v.Kind == yaml.ScalarNode && (secret || allSecret || (envSecret && k.Value == "value") ||
+				(envMap && envSecretName(k.Value)) || (credMap && !credentialReference(k.Value))):
 				out = append(out, scalarForms(v)...)
 				continue
 			case v.Kind == yaml.SequenceNode && secret:
@@ -449,17 +462,6 @@ func secretScalars(n *yaml.Node, parent string, out []string, depth int, seen ma
 				for _, item := range v.Content {
 					if item = resolveAlias(item); item.Kind == yaml.ScalarNode {
 						out = append(out, scalarForms(item)...)
-					}
-				}
-			case v.Kind == yaml.MappingNode && credentialCollection(k.Value):
-				// So does a map of them by user name, passwords: {alice: …} (#170). Only a plural
-				// key counts: a singular one is a settings block (passwordUpdateJob: {…},
-				// secret: {existingSecret: …, userKey: password}), whose credentials are found by
-				// their own keys. Keys that name a Secret or a key in one stay readable.
-				for j := 0; j+1 < len(v.Content); j += 2 {
-					ck, cv := v.Content[j], resolveAlias(v.Content[j+1])
-					if cv.Kind == yaml.ScalarNode && !referenceKey(ck.Value) && !strings.HasSuffix(strings.ToLower(ck.Value), "key") {
-						out = append(out, scalarForms(cv)...)
 					}
 				}
 			}
@@ -554,10 +556,31 @@ func tlsKey(parent, key string) bool {
 }
 
 // credentialCollection reports whether a values key holds credentials by name, as
-// auth.passwords: {alice: …} and tokens: {ci: …} do.
+// auth.passwords: {alice: …} and tokens: {ci: …} do. Only a plural key counts: a singular one is
+// a settings block (passwordUpdateJob: {…}, secret: {existingSecret: …, userKey: password}), whose
+// credentials are found by their own keys.
 func credentialCollection(key string) bool {
 	k := strings.ToLower(key)
 	return secretKey(key) && (strings.HasSuffix(k, "passwords") || strings.HasSuffix(k, "tokens"))
+}
+
+// credentialReference reports whether a key in a credential map names a Secret or a key in one
+// (existingSecret, secretName, key, usernameKey, adminPasswordKey) rather than holding a
+// credential. Another …Key, such as deployKey, is a credential (review of #170).
+func credentialReference(key string) bool {
+	if referenceKey(key) {
+		return true
+	}
+	trimmed, ok := strings.CutSuffix(strings.ToLower(key), "key")
+	if !ok {
+		return false
+	}
+	for _, w := range []string{"user", "password", "passwd", "token", "secret", "credential"} {
+		if strings.Contains(trimmed, w) {
+			return true
+		}
+	}
+	return false
 }
 
 // envMapParents are the keys charts put an env map under, name to value: env and extraEnv

@@ -751,13 +751,27 @@ func TestFileSecretsWalksAnAliasAgainUnderAnotherKey(t *testing.T) {
 func TestFileSecretsMapUnderACredentialKey(t *testing.T) {
 	values := filepath.Join(t.TempDir(), "values.yaml")
 	if err := os.WriteFile(values, []byte(`
+base: &base
+  carol: CarolPw-7g7g
 auth:
   passwords:
     alice: AlicePw-1a1a
     bob: BobPw-2b2b
+    existingSecret: passwords-secret-name
+    secretName: passwords-other-name
+    key: passwords-key-name
   tokens:
     ci: CiToken-3c3c
+    deployKey: DeployKey-4d4d
     usernameKey: username-key-name
+    adminPasswordKey: admin-password-key
+merged:
+  passwords: {<<: *base}
+listed:
+  tokens:
+    - name: ci-runner-name
+      host: registry.example.com
+      token: ListedToken-8h8h
 db:
   password:
     existingSecret: db-secret-name
@@ -774,13 +788,15 @@ passwordUpdateJob:
 		t.Fatal(err)
 	}
 	got := fileSecrets([]string{values})
-	for _, want := range []string{"AlicePw-1a1a", "BobPw-2b2b", "CiToken-3c3c"} {
+	for _, want := range []string{"AlicePw-1a1a", "BobPw-2b2b", "CiToken-3c3c", "DeployKey-4d4d", "CarolPw-7g7g", "ListedToken-8h8h"} {
 		if !slices.Contains(got, want) {
 			t.Errorf("fileSecrets is missing %q: %q", want, got)
 		}
 	}
 	// A singular key holds a settings block, not credentials by name (review of #170).
-	for _, not := range []string{"db-secret-name", "other-secret-name", "password-key", "username-key-name", "username", "admin-user", "micro-preset"} {
+	for _, not := range []string{"db-secret-name", "other-secret-name", "password-key", "username-key-name", "username", "admin-user", "micro-preset",
+		"passwords-secret-name", "passwords-other-name", "passwords-key-name", "admin-password-key",
+		"ci-runner-name", "registry.example.com"} {
 		if slices.Contains(got, not) {
 			t.Errorf("fileSecrets hides %q, which is no credential: %q", not, got)
 		}
@@ -809,11 +825,13 @@ master:
     WEED_S3_SECRET_KEY: WeedKey-6f6f
 labels:
   STRIPE_KEY: not-an-env
+envRenderSecret:
+  SMTP_RELAY: RenderSecret-7g7g
 `), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	got := fileSecrets([]string{values})
-	for _, want := range []string{"StripeKey-1a1a", "DbPw-2b2b", "Token-3c3c", "AwsKey-4d4d", "MailgunKey-5e5e", "WeedKey-6f6f"} {
+	for _, want := range []string{"StripeKey-1a1a", "DbPw-2b2b", "Token-3c3c", "AwsKey-4d4d", "MailgunKey-5e5e", "WeedKey-6f6f", "RenderSecret-7g7g"} {
 		if !slices.Contains(got, want) {
 			t.Errorf("fileSecrets is missing %q: %q", want, got)
 		}
