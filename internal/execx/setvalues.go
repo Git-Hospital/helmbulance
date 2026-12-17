@@ -84,25 +84,24 @@ func quoted(v string) []string {
 
 // SetValues returns the values of --set assignments as they may appear in a command's output:
 // as written, unescaped, each item of a {list}, the quoted forms of each and, for a multi-line
-// value, each line (addLines). true, false and null
-// are left out: Helm turns them into non-strings, and they are not secrets.
+// value, each line (addLines). true, false and null are left out: Helm turns them into
+// non-strings, and they are not secrets.
 func SetValues(sets []string) []string {
-	var values []string
-	add := func(v string) { values = addSecret(values, v) }
+	var s secretSet
 	addAll := func(v string) {
-		add(v)
+		s.add(v, minRedact)
 		for _, q := range quoted(v) {
-			add(q)
+			s.add(q, minRedact)
 		}
-		values = addLines(values, v)
+		s.addLines(v)
 	}
-	for _, s := range sets {
-		for _, a := range splitAssignments(s) {
+	for _, set := range sets {
+		for _, a := range splitAssignments(set) {
 			_, v, ok := cutAssignment(a)
 			if !ok {
 				continue
 			}
-			add(v)
+			s.add(v, minRedact)
 			addAll(unescape(v))
 			if strings.HasPrefix(v, "{") && strings.HasSuffix(v, "}") {
 				for _, item := range splitAssignments(v[1 : len(v)-1]) {
@@ -111,7 +110,7 @@ func SetValues(sets []string) []string {
 			}
 		}
 	}
-	return values
+	return s.values
 }
 
 // SecretValues returns values taken from elsewhere (a values file) as they may appear in a
@@ -119,43 +118,58 @@ func SetValues(sets []string) []string {
 // than minRedact, true, false and null. A multi-line value, such as a PEM key, is also hidden line
 // by line (addLines).
 func SecretValues(values []string) []string {
-	var out []string
+	var s secretSet
 	for _, v := range values {
-		out = addSecret(out, v)
+		s.add(v, minRedact)
 		for _, q := range quoted(v) {
-			out = addSecret(out, q)
+			s.add(q, minRedact)
 		}
-		out = addLines(out, v)
+		s.addLines(v)
 	}
-	return out
+	return s.values
 }
 
-// addLines appends each line of a multi-line value, trimmed: toYaml and indent print each line
-// with spaces in front, so the whole value never matches (#170). PEM armor lines
-// (-----BEGIN …-----) are not secret and stay readable, and a blank line would hide every run of
-// spaces in the output.
-func addLines(values []string, v string) []string {
-	if !strings.Contains(v, "\n") {
-		return values
-	}
-	for _, line := range strings.Split(v, "\n") {
-		if line = strings.TrimSpace(line); !strings.HasPrefix(line, "-----") {
-			values = addSecret(values, line)
-		}
-	}
-	return values
+// minLine is the shortest line of a multi-line value that Redact hides on its own. Each line is
+// hidden wherever it appears, so a short one ("helm", "./hb") would hide the same word in
+// unrelated text; a PEM body line is 64 characters (review of #170). The whole value is still
+// hidden from minRedact on.
+const minLine = 16
+
+// secretSet collects values to hide in order, each once. The map keeps a values file with
+// thousands of secret lines from costing a scan of the list per line (review of #170).
+type secretSet struct {
+	values []string
+	seen   map[string]bool
 }
 
-// addSecret appends v to values unless it is too short to hide, a YAML constant, or there already.
-func addSecret(values []string, v string) []string {
-	if utf8.RuneCountInString(v) < minRedact || slices.Contains(values, v) {
-		return values
+// add appends v unless it is shorter than minLen, a YAML constant, or there already.
+func (s *secretSet) add(v string, minLen int) {
+	if utf8.RuneCountInString(v) < minLen || s.seen[v] {
+		return
 	}
 	switch strings.ToLower(v) {
 	case "true", "false", "null":
-		return values
+		return
 	}
-	return append(values, v)
+	if s.seen == nil {
+		s.seen = map[string]bool{}
+	}
+	s.seen[v] = true
+	s.values = append(s.values, v)
+}
+
+// addLines adds each line of a multi-line value, trimmed: toYaml and indent print each line with
+// spaces in front, so the whole value never matches (#170). PEM armor lines (-----BEGIN …-----)
+// are not secret and stay readable, and lines shorter than minLine are left out.
+func (s *secretSet) addLines(v string) {
+	if !strings.Contains(v, "\n") {
+		return
+	}
+	for _, line := range strings.Split(v, "\n") {
+		if line = strings.TrimSpace(line); !strings.HasPrefix(line, "-----") {
+			s.add(line, minLine)
+		}
+	}
 }
 
 func unescape(s string) string {
