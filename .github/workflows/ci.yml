@@ -161,10 +161,12 @@ jobs:
     name: mutation (report)
     needs: test
     runs-on: ubuntu-24.04
-    # 45, not 30: internal/scenario runs every mutant against the package's tests, so the time grows
-    # with both. #158 took it from 614 mutants and 89 s of tests to 702 and 111 s, and the job from
-    # 24 minutes to past 30, where it was cancelled before writing the report.
-    timeout-minutes: 45
+    # internal/scenario runs every mutant against the package's tests, so the time grows with both.
+    # #158 took it from 614 mutants and 89 s of tests to 702 and 111 s, and the job from 24 minutes
+    # to past 30. At 710 mutants the job takes 33 to 39 minutes, internal/scenario about 30 of them,
+    # but on a slower runner every package takes about a third longer, and three runs on 16 and 17
+    # December were cancelled at 45 before writing the report. 60 leaves room for that.
+    timeout-minutes: 60
     permissions:
       contents: read
     steps:
