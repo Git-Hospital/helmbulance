@@ -136,6 +136,25 @@ func TestSecretValuesManyLinesOnce(t *testing.T) {
 	}
 }
 
+// #199: toYaml folds a long one-line value at a space onto an indented line, and a double-quoted
+// one may end the line with a backslash, so the exact match missed the value. The same words in
+// another order, or one of them alone, stay readable.
+func TestRedactHidesAFoldedValue(t *testing.T) {
+	value := "Server=db;User Id=sa;Password=FoldedPw-1a1a TrailingWord-2b2b"
+	text := "plain: Server=db;User Id=sa;Password=FoldedPw-1a1a\n    TrailingWord-2b2b\n" +
+		"quoted: \"Server=db;User Id=sa;Password=FoldedPw-1a1a\\\n    \\ TrailingWord-2b2b\"\n" +
+		"other: User Id=sa is the default\n"
+	got := Redact(text, SecretValues([]string{value}))
+	for _, leak := range []string{"FoldedPw-1a1a", "TrailingWord-2b2b"} {
+		if strings.Contains(got, leak) {
+			t.Errorf("Redact left %q:\n%s", leak, got)
+		}
+	}
+	if !strings.Contains(got, "other: User Id=sa is the default") {
+		t.Errorf("Redact hid text that is not the value:\n%s", got)
+	}
+}
+
 // #199: helm reads a --set piece with no = as a key and prints it back (key "part2" has no value),
 // so --set db.password=part1,part2 and a bare --set TOKEN are values to hide. SetKeys still lists
 // only real keys, so the piece does not reach the report's key list.
@@ -149,5 +168,32 @@ func TestSetValuesHidesPiecesWithoutAnEqualsSign(t *testing.T) {
 	}
 	if keys := SetKeys(sets); !slices.Equal(keys, []string{"db.password"}) {
 		t.Errorf("SetKeys = %q, want only db.password", keys)
+	}
+}
+
+// A value of spaces only has no words to join; an empty pattern would put *** between every
+// character of the output.
+func TestRedactValueOfSpacesOnly(t *testing.T) {
+	if got := Redact("Error: abc", []string{"     "}); got != "Error: abc" {
+		t.Errorf("Redact = %q, want the text unchanged", got)
+	}
+}
+
+// Only a fold joins the words: the same words with other text, a blank line or nothing between
+// them stay readable, and a value with regexp characters is matched as written (review of #199).
+func TestRedactFoldedValueMatchesOnlyAFold(t *testing.T) {
+	value := "Pw(1)+Secret-1a1a Tail[2]-2b2b"
+	text := "folded: Pw(1)+Secret-1a1a\n    Tail[2]-2b2b\n" +
+		"apart: Pw(1)+Secret-1a1a is set; later Tail[2]-2b2b\n" +
+		"blank: Pw(1)+Secret-1a1a\n\n    Tail[2]-2b2b\n" +
+		"joined: Pw(1)+Secret-1a1aTail[2]-2b2b\n"
+	got := Redact(text, []string{value})
+	if strings.Contains(got, "folded: Pw") {
+		t.Errorf("Redact left the folded value:\n%s", got)
+	}
+	for _, keep := range []string{"apart: Pw(1)+Secret-1a1a is set; later Tail[2]-2b2b", "blank: Pw(1)+Secret-1a1a\n\n    Tail[2]-2b2b", "joined: Pw(1)+Secret-1a1aTail[2]-2b2b"} {
+		if !strings.Contains(got, keep) {
+			t.Errorf("Redact hid more than a fold, %q:\n%s", keep, got)
+		}
 	}
 }
