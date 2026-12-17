@@ -81,7 +81,9 @@ func quoted(v string) []string {
 	q := strconv.Quote(v)
 	j, _ := json.Marshal(v)
 	single := strings.NewReplacer(`\`, `\\`, `'`, `\'`, "\n", `\n`, "\t", `\t`).Replace(v)
-	return []string{q[1 : len(q)-1], string(j[1 : len(j)-1]), single}
+	// toYaml writes a value with a ' in single quotes and doubles the quote (#199).
+	yamlSingle := strings.ReplaceAll(v, "'", "''")
+	return []string{q[1 : len(q)-1], string(j[1 : len(j)-1]), single, yamlSingle}
 }
 
 // SetValues returns the values of --set assignments as they may appear in a command's output:

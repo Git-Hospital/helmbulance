@@ -197,3 +197,12 @@ func TestRedactFoldedValueMatchesOnlyAFold(t *testing.T) {
 		}
 	}
 }
+
+// toYaml writes a value with a ' single-quoted, with the quote doubled, folded or not (#199).
+func TestSecretValuesHidesAYAMLSingleQuotedValue(t *testing.T) {
+	value := "it's a SingleQuoted-1a1a secret"
+	text := "a: 'it''s a SingleQuoted-1a1a secret'\nb: 'it''s a SingleQuoted-1a1a\n    secret'\n"
+	if got := Redact(text, SecretValues([]string{value})); strings.Contains(got, "SingleQuoted") {
+		t.Errorf("Redact left the value:\n%s", got)
+	}
+}
