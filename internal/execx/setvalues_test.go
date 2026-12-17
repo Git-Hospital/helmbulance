@@ -1,9 +1,11 @@
 package execx
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestSetKeys(t *testing.T) {
@@ -66,5 +68,70 @@ func TestSetValuesSkipsBooleansAndShortValues(t *testing.T) {
 	}
 	if got := SetValues([]string{"a=şşşş"}); len(got) == 0 {
 		t.Error("a four-character value should be redacted")
+	}
+}
+
+// #170: a chart that prints a PEM key from a values file with toYaml or indent writes each line
+// with spaces in front, so only the lines can be matched. The armor lines are not secret.
+func TestSecretValuesHidesEachLineOfAMultiLineValue(t *testing.T) {
+	pem := "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC\nBKcwggSjAgEAAoIBAQC7Vjc0secret\n-----END PRIVATE KEY-----\n"
+	text := "values:\n  tls:\n    key: |\n      -----BEGIN PRIVATE KEY-----\n      MIIEvQIBADANBgkqhkiG9w0BAQEFAASC\n      BKcwggSjAgEAAoIBAQC7Vjc0secret\n      -----END PRIVATE KEY-----\n"
+	got := Redact(text, SecretValues([]string{pem}))
+	for _, leak := range []string{"MIIEvQIBADANBgkqhkiG9w0BAQEFAASC", "BKcwggSjAgEAAoIBAQC7Vjc0secret"} {
+		if strings.Contains(got, leak) {
+			t.Errorf("Redact left %q:\n%s", leak, got)
+		}
+	}
+	if !strings.Contains(got, "-----BEGIN PRIVATE KEY-----") {
+		t.Errorf("Redact hid the PEM armor:\n%s", got)
+	}
+}
+
+// --set tls.key="$(cat key.pem)" carries the newlines too, and a line of spaces inside a value must
+// not hide every run of spaces in the output (review of #170).
+func TestSetValuesHidesEachLineAndSkipsBlankOnes(t *testing.T) {
+	set := "tls.key=-----BEGIN PRIVATE KEY-----\nSetLineOne-1a1a1a1a\n        \nSetLineTwo-2b2b2b2b\nfailed\n-----END PRIVATE KEY-----"
+	text := "key: |\n    -----BEGIN PRIVATE KEY-----\n    SetLineOne-1a1a1a1a\n    SetLineTwo-2b2b2b2b\n    -----END PRIVATE KEY-----\nError:        resource failed"
+	got := Redact(text, SetValues([]string{set}))
+	for _, leak := range []string{"SetLineOne-1a1a1a1a", "SetLineTwo-2b2b2b2b"} {
+		if strings.Contains(got, leak) {
+			t.Errorf("Redact left %q:\n%s", leak, got)
+		}
+	}
+	for _, keep := range []string{"-----BEGIN PRIVATE KEY-----", "Error:        resource failed"} {
+		if !strings.Contains(got, keep) {
+			t.Errorf("Redact hid %q:\n%s", keep, got)
+		}
+	}
+}
+
+// A line of a multi-line value is hidden wherever it appears, so a short one would hide the same
+// word in unrelated text: a config under a secret key gave "helm *** hb ./***" (review of #170).
+// Lines from minLine on are hidden, and the whole value still is.
+func TestSecretValuesSkipsShortLines(t *testing.T) {
+	value := "helm\n./hb\nLongEnoughLine-1a1a1a\n"
+	got := Redact("run: helm install hb ./hb\nline: LongEnoughLine-1a1a1a\nall: "+value, SecretValues([]string{value}))
+	if !strings.Contains(got, "run: helm install hb ./hb") {
+		t.Errorf("Redact hid a short line elsewhere:\n%s", got)
+	}
+	if strings.Contains(got, "LongEnoughLine-1a1a1a") {
+		t.Errorf("Redact left a long line:\n%s", got)
+	}
+}
+
+// Each value is kept once; a file with many secret lines must not cost a scan of the list per
+// line (review of #170: 20k lines took 27 s). A scan of the list per line takes seconds here.
+func TestSecretValuesManyLinesOnce(t *testing.T) {
+	var b strings.Builder
+	for i := range 100000 {
+		fmt.Fprintf(&b, "SecretLineNumber-%08d\n", i%80000)
+	}
+	start := time.Now()
+	got := SecretValues([]string{b.String()})
+	if n := len(slices.Compact(slices.Sorted(slices.Values(got)))); n != len(got) || n < 10000 {
+		t.Errorf("SecretValues kept %d values, %d of them different; want each line once", len(got), n)
+	}
+	if d := time.Since(start); d > 2*time.Second {
+		t.Errorf("SecretValues took %s for 100000 lines", d)
 	}
 }

@@ -356,14 +356,15 @@ func refuseMissingTools(tools ...string) bool {
 
 // fileSecrets returns the values in local -f files that a key names as a credential or TLS
 // material, so they are redacted like --set values: helm quotes values back in schema errors, a
-// chart's fail message and Kubernetes "Invalid value" errors. Only the leaf's own key counts
-// (db.password, users[].token, tls.key, apiKey), and an env item {name: DB_PASSWORD, value: …}; a
-// parent such as auth or passwordUpdateJob does not, and keys that name a Secret or a key in one
-// (existingSecret, secretName, secretKeys.*, userPasswordKey) are not secrets. Other values stay
-// readable in error text (image names, hosts, user names). The file is read as YAML nodes, so a
-// repeated key or a non-string key does not hide the rest of it, as it would with yaml.Unmarshal
-// into a map; a file that cannot be read or parsed is skipped, and helm reports it. -f takes a
-// comma list too.
+// chart's fail message and Kubernetes "Invalid value" errors. The leaf's own key counts
+// (db.password, users[].token, tls.key, apiKey), and so do an env item {name: DB_PASSWORD,
+// value: …}, an env map {DB_PASSWORD: …}, a plural credential map {passwords: {alice: …}} and
+// envRenderSecret. A singular parent such as auth or passwordUpdateJob does not, and keys that name
+// a Secret or a key in one (existingSecret, secretName, secretKeys.*, userPasswordKey) are not
+// secrets. Other values stay readable in error text (image names, hosts, user names). The file is
+// read as YAML nodes, so a repeated key or a non-string key does not hide the rest of it, as it
+// would with yaml.Unmarshal into a map; a file that cannot be read or parsed is skipped, and helm
+// reports it. -f takes a comma list too.
 func fileSecrets(files []string) []string {
 	var out []string
 	for _, arg := range files {
@@ -415,14 +416,27 @@ func secretScalars(n *yaml.Node, parent string, out []string, depth int, seen ma
 	}
 	switch n.Kind {
 	case yaml.DocumentNode, yaml.SequenceNode:
+		// An item of tokens: [{name: …, token: …}] is a settings block, not a map of credentials by
+		// name, so it is walked under a parent that credentialCollection does not match.
+		p := parent
+		if n.Kind == yaml.SequenceNode && credentialCollection(parent) {
+			p = parent + "[]"
+		}
 		for _, c := range n.Content {
-			out = secretScalars(c, parent, out, depth+1, seen)
+			out = secretScalars(c, p, out, depth+1, seen)
 		}
 	case yaml.AliasNode:
 		if n.Alias != nil {
 			out = secretScalars(n.Alias, parent, out, depth+1, seen)
 		}
 	case yaml.MappingNode:
+		// env: {STRIPE_KEY: …} is the map form of an env list, so its keys are env names (#170).
+		envMap := envMapParents[strings.ToLower(parent)]
+		// passwords: {alice: …} holds credentials by user name, like the list form (#170). Checked
+		// here, by parent, so a merge key or an alias inside the map counts too (review of #170).
+		credMap := credentialCollection(parent)
+		// grafana's envRenderSecret: {NAME: value} is rendered into a Secret, so every value is one.
+		allSecret := strings.EqualFold(parent, "envRenderSecret")
 		envSecret := false
 		for i := 0; i+1 < len(n.Content); i += 2 {
 			if k, v := n.Content[i], resolveAlias(n.Content[i+1]); k.Value == "name" && v.Kind == yaml.ScalarNode && envSecretName(v.Value) {
@@ -438,7 +452,8 @@ func secretScalars(n *yaml.Node, parent string, out []string, depth int, seen ma
 			}
 			secret := secretKey(k.Value) || tlsKey(parent, k.Value)
 			switch {
-			case v.Kind == yaml.ScalarNode && (secret || (envSecret && k.Value == "value")):
+			case v.Kind == yaml.ScalarNode && (secret || allSecret || (envSecret && k.Value == "value") ||
+				(envMap && envSecretName(k.Value)) || (credMap && !credentialReference(k.Value))):
 				out = append(out, scalarForms(v)...)
 				continue
 			case v.Kind == yaml.SequenceNode && secret:
@@ -471,14 +486,8 @@ func secretKey(key string) bool {
 		return false
 	}
 	k := strings.ToLower(key)
-	// secretKeys maps keys to the names of keys in a Secret; apiKeys is a list of keys.
-	if strings.HasPrefix(k, "existing") || k == "secretkeys" {
+	if referenceKey(key) {
 		return false
-	}
-	for _, suffix := range []string{"name", "ref", "path", "file", "filename"} {
-		if strings.HasSuffix(k, suffix) {
-			return false
-		}
 	}
 	// Compared without _ and -, so secret_key and secret-access-key are read like secretKey and
 	// secretAccessKey, the S3 names (review of #122). A storage prefix is dropped first, so that
@@ -506,6 +515,22 @@ func secretKey(key string) bool {
 	return true
 }
 
+// referenceKey reports whether a key names a Secret, a key in one or a file rather than holding a
+// secret: existingSecret, secretName, a …Ref, Path or File, secretKeys, which maps keys to the
+// names of keys in a Secret, and key, as in {secretName: …, key: …}.
+func referenceKey(key string) bool {
+	k := strings.ToLower(key)
+	if strings.HasPrefix(k, "existing") || k == "secretkeys" || k == "key" {
+		return true
+	}
+	for _, suffix := range []string{"name", "ref", "path", "file", "filename"} {
+		if strings.HasSuffix(k, suffix) {
+			return true
+		}
+	}
+	return false
+}
+
 // maxValuesDepth bounds how deep secretScalars follows a values file; real ones stay far below it.
 const maxValuesDepth = 1000
 
@@ -529,6 +554,40 @@ func tlsKey(parent, key string) bool {
 	return oracle.KeyClass(parent+"."+key) == oracle.ClassTLS ||
 		(strings.EqualFold(key, "key") && tlsParents[strings.ToLower(parent)])
 }
+
+// credentialCollection reports whether a values key holds credentials by name, as
+// auth.passwords: {alice: …} and tokens: {ci: …} do. Only a plural key counts: a singular one is
+// a settings block (passwordUpdateJob: {…}, secret: {existingSecret: …, userKey: password}), whose
+// credentials are found by their own keys.
+func credentialCollection(key string) bool {
+	k := strings.ToLower(key)
+	return secretKey(key) && (strings.HasSuffix(k, "passwords") || strings.HasSuffix(k, "tokens"))
+}
+
+// credentialReference reports whether a key in a credential map names a Secret or a key in one
+// (existingSecret, secretName, key, usernameKey, adminPasswordKey) rather than holding a
+// credential. Another …Key, such as deployKey, is a credential (review of #170).
+func credentialReference(key string) bool {
+	if referenceKey(key) {
+		return true
+	}
+	trimmed, ok := strings.CutSuffix(strings.ToLower(key), "key")
+	if !ok {
+		return false
+	}
+	for _, w := range []string{"user", "password", "passwd", "token", "secret", "credential"} {
+		if strings.Contains(trimmed, w) {
+			return true
+		}
+	}
+	return false
+}
+
+// envMapParents are the keys charts put an env map under, name to value: env and extraEnv
+// (grafana, gitlab), envVars, environment (minio) and extraEnvironmentVars (seaweedfs). A wider rule, any map, would hide hosts and image
+// names too, so only these count (#170).
+var envMapParents = map[string]bool{"env": true, "extraenv": true, "envvars": true, "environment": true,
+	"extraenvironmentvars": true}
 
 // envSecretName reports whether an env item's name marks its value as a secret: a credential name
 // such as DB_PASSWORD, or a name that ends in KEY (STRIPE_KEY, AWS_SECRET_ACCESS_KEY). An env

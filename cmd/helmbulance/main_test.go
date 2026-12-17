@@ -676,8 +676,6 @@ func TestMatrixRefusesAnUnsupportedVersionBeforeAnyCluster(t *testing.T) {
 	}
 }
 
-// An alias that names a node holding it is a cycle in yaml.v3's tree; fileSecrets must return
-// instead of recursing until the stack overflows (review of #122).
 // #170: keys from real charts that held a secret and were not hidden, and S3 names with a
 // storage prefix. Keys that name a key in a Secret stay readable.
 func TestFileSecretsChartKeysAndPrefixedS3Names(t *testing.T) {
@@ -748,6 +746,105 @@ func TestFileSecretsWalksAnAliasAgainUnderAnotherKey(t *testing.T) {
 	}
 }
 
+// #170: a map under a plural credential key holds credentials by name, like the list form. Keys in
+// it that point at a Secret stay readable.
+func TestFileSecretsMapUnderACredentialKey(t *testing.T) {
+	values := filepath.Join(t.TempDir(), "values.yaml")
+	if err := os.WriteFile(values, []byte(`
+base: &base
+  carol: CarolPw-7g7g
+auth:
+  passwords:
+    alice: AlicePw-1a1a
+    bob: BobPw-2b2b
+    existingSecret: passwords-secret-name
+    secretName: passwords-other-name
+    key: passwords-key-name
+  tokens:
+    ci: CiToken-3c3c
+    deployKey: DeployKey-4d4d
+    usernameKey: username-key-name
+    adminPasswordKey: admin-password-key
+merged:
+  passwords: {<<: *base}
+listed:
+  tokens:
+    - name: ci-runner-name
+      host: registry.example.com
+      token: ListedToken-8h8h
+db:
+  password:
+    existingSecret: db-secret-name
+    secretName: other-secret-name
+    key: password-key
+admin:
+  secret:
+    existingSecret: ""
+    userKey: username
+    adminUser: admin-user
+passwordUpdateJob:
+  resourcesPreset: micro-preset
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got := fileSecrets([]string{values})
+	for _, want := range []string{"AlicePw-1a1a", "BobPw-2b2b", "CiToken-3c3c", "DeployKey-4d4d", "CarolPw-7g7g", "ListedToken-8h8h"} {
+		if !slices.Contains(got, want) {
+			t.Errorf("fileSecrets is missing %q: %q", want, got)
+		}
+	}
+	// A singular key holds a settings block, not credentials by name (review of #170).
+	for _, not := range []string{"db-secret-name", "other-secret-name", "password-key", "username-key-name", "username", "admin-user", "micro-preset",
+		"passwords-secret-name", "passwords-other-name", "passwords-key-name", "admin-password-key",
+		"ci-runner-name", "registry.example.com"} {
+		if slices.Contains(got, not) {
+			t.Errorf("fileSecrets hides %q, which is no credential: %q", not, got)
+		}
+	}
+}
+
+// #170: env as a map, name to value, is the env list in another form. A value whose name marks
+// a secret is hidden; the rest, and maps with other names, stay readable.
+func TestFileSecretsEnvMap(t *testing.T) {
+	values := filepath.Join(t.TempDir(), "values.yaml")
+	if err := os.WriteFile(values, []byte(`
+env:
+  STRIPE_KEY: StripeKey-1a1a
+  LOG_LEVEL: debug
+extraEnv:
+  DB_PASSWORD: DbPw-2b2b
+  MAILGUN_KEY: MailgunKey-5e5e
+  DB_HOST: postgres.db
+app:
+  envVars:
+    API_TOKEN: Token-3c3c
+  environment:
+    AWS_SECRET_ACCESS_KEY: AwsKey-4d4d
+master:
+  extraEnvironmentVars:
+    WEED_S3_SECRET_KEY: WeedKey-6f6f
+labels:
+  STRIPE_KEY: not-an-env
+envRenderSecret:
+  SMTP_RELAY: RenderSecret-7g7g
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got := fileSecrets([]string{values})
+	for _, want := range []string{"StripeKey-1a1a", "DbPw-2b2b", "Token-3c3c", "AwsKey-4d4d", "MailgunKey-5e5e", "WeedKey-6f6f", "RenderSecret-7g7g"} {
+		if !slices.Contains(got, want) {
+			t.Errorf("fileSecrets is missing %q: %q", want, got)
+		}
+	}
+	for _, not := range []string{"debug", "postgres.db", "not-an-env"} {
+		if slices.Contains(got, not) {
+			t.Errorf("fileSecrets hides %q, which is no secret: %q", not, got)
+		}
+	}
+}
+
+// An alias that names a node holding it is a cycle in yaml.v3's tree; fileSecrets must return
+// instead of recursing until the stack overflows (review of #122).
 func TestFileSecretsSurvivesASelfReferencingAlias(t *testing.T) {
 	values := filepath.Join(t.TempDir(), "values.yaml")
 	if err := os.WriteFile(values, []byte("a: &a [*a]\npassword: AfterTheCycle-5c5c\n"), 0o600); err != nil {
