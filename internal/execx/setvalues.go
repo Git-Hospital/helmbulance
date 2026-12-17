@@ -99,7 +99,9 @@ func SetValues(sets []string) []string {
 		for _, a := range splitAssignments(set) {
 			_, v, ok := cutAssignment(a)
 			if !ok {
-				continue
+				// A piece with no =, as part2 in --set db.password=part1,part2 or a bare --set TOKEN,
+				// is a value the user meant, and helm prints it back: key "part2" has no value (#199).
+				v = a
 			}
 			s.add(v, minRedact)
 			addAll(unescape(v))

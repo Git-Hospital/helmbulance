@@ -135,3 +135,19 @@ func TestSecretValuesManyLinesOnce(t *testing.T) {
 		t.Errorf("SecretValues took %s for 100000 lines", d)
 	}
 }
+
+// #199: helm reads a --set piece with no = as a key and prints it back (key "part2" has no value),
+// so --set db.password=part1,part2 and a bare --set TOKEN are values to hide. SetKeys still lists
+// only real keys, so the piece does not reach the report's key list.
+func TestSetValuesHidesPiecesWithoutAnEqualsSign(t *testing.T) {
+	sets := []string{"db.password=SetPartOne-5e5e,SetPartTwo-6f6f", "BareSetToken-7g7g"}
+	got := SetValues(sets)
+	for _, want := range []string{"SetPartOne-5e5e", "SetPartTwo-6f6f", "BareSetToken-7g7g"} {
+		if !slices.Contains(got, want) {
+			t.Errorf("SetValues is missing %q: %q", want, got)
+		}
+	}
+	if keys := SetKeys(sets); !slices.Equal(keys, []string{"db.password"}) {
+		t.Errorf("SetKeys = %q, want only db.password", keys)
+	}
+}
