@@ -45,8 +45,8 @@ inputs:
     description: >-
       Limit for the whole run, such as 30m. When it is reached, the scenario running is cut short,
       the rest are not run, and cleanup and the report still happen. Set it about 12m below the
-      job's timeout-minutes: a job limit alone leaves only the partial report written after the
-      last scenario that finished, and no cleanup. Empty means no limit.
+      job's timeout-minutes: at a job limit the runner gives Helmbulance about 10 s to stop,
+      write the report and clean up, which may not be enough. Empty means no limit.
     default: ""
   report-dir:
     description: Where report.md, report.json and report.sarif are written, relative to the workspace.
@@ -203,8 +203,20 @@ runs:
         # (::… or ##[…]); a random token, which the runner masks, resumes them afterwards (#58).
         resume=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
         echo "::stop-commands::$resume"
+        # On a cancel or a job's time limit the runner signals this shell only: SIGINT, then SIGTERM
+        # 7.5 s later. A foreground helmbulance never sees either, so it is run in the background
+        # and the first signal is passed on as SIGINT, which makes it stop, clean up and write the
+        # report. The second is not passed on, since a second SIGINT makes it quit at once (#164).
+        # wait returns when a trapped signal arrives, so it is called again until helmbulance exits.
         code=0
-        PATH="$RUNNER_TEMP/helmbulance-bin:$PATH" helmbulance "${args[@]}" || code=$?
+        PATH="$RUNNER_TEMP/helmbulance-bin:$PATH" helmbulance "${args[@]}" &
+        pid=$!
+        trap 'trap "" INT TERM; kill -INT "$pid" 2>/dev/null || true' INT TERM
+        while :; do
+          if wait "$pid"; then code=0; else code=$?; fi
+          kill -0 "$pid" 2>/dev/null || break
+        done
+        trap - INT TERM
         echo "::$resume::"
         case "$code" in
           0) verdict=PASS ;;
