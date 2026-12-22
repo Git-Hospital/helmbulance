@@ -32,8 +32,10 @@ Each job compares the exit code and the set of finding IDs with the row below. A
 | HBC-08 | yugabyte | [yugabyte/charts#240](https://github.com/yugabyte/charts/issues/240), no fix | 2026.1.1 → 2026.1.2 (defect) | exit 1: HB-CU-001 (`chart-upgrade`) | 28 Oct 2026, as expected |
 | HBC-09 | seaweedfs | [seaweedfs/seaweedfs#12138](https://github.com/seaweedfs/seaweedfs/pull/12138), the fix, found with Helmbulance | 4.51.0 (defect) | exit 1: HB-RI-004 (`reinstall`) | 6 Nov 2026, as expected |
 | | | | 4.52.0 (fix) | exit 3, no finding: the filer never becomes ready without MySQL | 6 Nov 2026, as expected |
+| HBC-10 | grafana | [grafana-community/helm-charts#993](https://github.com/grafana-community/helm-charts/issues/993), found with Helmbulance, fixed by [#998](https://github.com/grafana-community/helm-charts/pull/998) | 15.5.1 (defect) | exit 1: HB-UV-003 | 22 Dec 2026, as expected |
+| | | | 15.5.2 (fix) | exit 0 | 22 Dec 2026, as expected |
 
-"Seen" is from `helmbulance test <archive> --scenario <scenario> [-f testdata/corpus/<entry>/values.yaml]` on kind, with `--from <older archive> --from-version <version>` for `chart-upgrade`. HBC-01 ran with Helm v4.0.4; HBC-02 to HBC-08 with Helm v4.3.0 and kind v0.33.0 (Kubernetes 1.37), all on arm64.
+"Seen" is from `helmbulance test <archive> --scenario <scenario> [-f testdata/corpus/<entry>/values.yaml]` on kind, with `--from <older archive> --from-version <version>` for `chart-upgrade`. HBC-01 ran with Helm v4.0.4; HBC-02 to HBC-08 and HBC-10 with Helm v4.3.0 and kind v0.33.0 (Kubernetes 1.37), all on arm64.
 
 ### HBC-01: grafana regenerates the admin password
 
@@ -79,7 +81,13 @@ Each job compares the exit code and the set of finding IDs with the row below. A
 - The sandbox has no MySQL, so the filer never becomes ready and both installs run out their `--wait`. HB-RI-004 needs no running reader, so the defect is found anyway. The fixed version finds nothing but cannot pass either: INCONCLUSIVE, exit 3, "the reinstall did not finish, and no credential change was proven". The entry expects exactly that. A MySQL beside the chart would make it a PASS; that is not part of the chart, so the entry does not add one.
 - Seen on 6 Nov 2026 with Helm v4.3.0 and kind v0.33.0 (`--timeout 3m`).
 
+### HBC-10: grafana restarts on the first upgrade
+
+- The same pattern as HBC-02, on the chart's current line, with default values. It is the restart that HBC-01 still shows on 6.9.3.
+- **15.5.1:** with no `adminPassword` set, `grafana.password` calls `randAlphaNum` each time it is included. At install the Secret stores one password and `checksum/secret` hashes another; at the first upgrade `lookup` returns the stored one, so the hash changes once and the pod is replaced: HB-UV-003. The password itself is kept, so there is no HB-UV-001.
+- **15.5.2** generates the password once per render, so the hash at install matches the stored Secret: exit 0. Besides the version, that helper is the only difference between the two archives.
+
 ## What the corpus has shown so far
 
-- **Known defects found:** 9 of 9 (HBC-01 to HBC-09), across four scenarios: `upgrade-without-values` (HB-UV-001, HB-UV-003), `gitops-render` (HB-GR-001), `chart-upgrade` (HB-CU-001) and `reinstall` (HB-RI-004). D8 asks for at least 5 of 6.
-- **Findings on a fixed version:** 1 (HB-UV-003 on grafana 6.9.3); none on seaweedfs 4.50.0. It is a second defect that the fix did not touch, not a false finding. For D8 this means "a finding on the fixed version" has to be read per finding ID.
+- **Known defects found:** 10 of 10 (HBC-01 to HBC-10), across four scenarios: `upgrade-without-values` (HB-UV-001, HB-UV-003), `gitops-render` (HB-GR-001), `chart-upgrade` (HB-CU-001) and `reinstall` (HB-RI-004). D8 asks for at least 5 of 6.
+- **Findings on a fixed version:** 1 (HB-UV-003 on grafana 6.9.3); none on seaweedfs 4.50.0 or grafana 15.5.2. It is a second defect that the fix did not touch, not a false finding. For D8 this means "a finding on the fixed version" has to be read per finding ID.
