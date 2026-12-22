@@ -435,6 +435,12 @@ func secretScalars(n *yaml.Node, parent string, out []string, depth int, seen ma
 		// passwords: {alice: …} holds credentials by user name, like the list form (#170). Checked
 		// here, by parent, so a merge key or an alias inside the map counts too (review of #170).
 		credMap := credentialCollection(parent)
+		// An item of tokens: [{name: …, host: …, value: …}] is read like an env item: value, password
+		// and token are hidden, name and host stay readable (#199).
+		credItem := false
+		if p, ok := strings.CutSuffix(parent, "[]"); ok {
+			credItem = credentialCollection(p)
+		}
 		// grafana's envRenderSecret: {NAME: value} is rendered into a Secret, so every value is one.
 		allSecret := strings.EqualFold(parent, "envRenderSecret")
 		envSecret := false
@@ -453,21 +459,32 @@ func secretScalars(n *yaml.Node, parent string, out []string, depth int, seen ma
 			secret := secretKey(k.Value) || tlsKey(parent, k.Value)
 			switch {
 			case v.Kind == yaml.ScalarNode && (secret || allSecret || (envSecret && k.Value == "value") ||
-				(envMap && envSecretName(k.Value)) || (credMap && !credentialReference(k.Value))):
+				(envMap && envSecretName(k.Value)) || (credMap && !credentialReference(k.Value)) ||
+				(credItem && strings.EqualFold(k.Value, "value"))):
 				out = append(out, scalarForms(v)...)
 				continue
-			case v.Kind == yaml.SequenceNode && secret:
+			case v.Kind == yaml.SequenceNode && (secret || (credMap && !credentialReference(k.Value))):
 				// A list under a credential key holds credentials too, as bitnami/mongodb's
-				// auth.passwords does (review of #122).
+				// auth.passwords does (review of #122), and so does one inside a credential map (#199).
 				for _, item := range v.Content {
 					if item = resolveAlias(item); item.Kind == yaml.ScalarNode {
 						out = append(out, scalarForms(item)...)
 					}
 				}
 			}
-			if !strings.EqualFold(k.Value, "secretKeys") {
-				out = secretScalars(v, k.Value, out, depth+1, seen)
+			if strings.EqualFold(k.Value, "secretKeys") {
+				continue
 			}
+			// passwords: {team: {alice: …}} still holds credentials by name, at any depth, so a map
+			// inside a credential map is walked under the same parent. Secret references in it
+			// (existingSecret, secretKeyRef: {name: …, key: …}) stay readable by credentialReference (#199).
+			// A key that gives its own map a meaning (tls, envRenderSecret) keeps its name, so that
+			// tokens: {tls: {key: …}} is still TLS material.
+			child := k.Value
+			if credMap && !tlsParents[strings.ToLower(k.Value)] && !strings.EqualFold(k.Value, "envRenderSecret") {
+				child = parent
+			}
+			out = secretScalars(v, child, out, depth+1, seen)
 		}
 	}
 	return out

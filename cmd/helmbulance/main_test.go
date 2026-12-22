@@ -772,6 +772,22 @@ listed:
     - name: ci-runner-name
       host: registry.example.com
       token: ListedToken-8h8h
+    - name: other-runner-name
+      host: other.example.com
+      value: ListedValue-9i9i
+      password: ListedPw-0j0j
+nested:
+  passwords:
+    team:
+      alice: NestedPw-5e5e
+      ops:
+        bob: DeepPw-6f6f
+      shared: [SharedPw-1k1k]
+      existingSecret: team-secret-name
+      secretKeyRef: {name: ref-secret-name, key: ref-key-name}
+  tokens:
+    tls: {key: NestedTlsKey-2l2l}
+    envRenderSecret: {DB_USERNAME: RenderUser-3m3m}
 db:
   password:
     existingSecret: db-secret-name
@@ -788,7 +804,9 @@ passwordUpdateJob:
 		t.Fatal(err)
 	}
 	got := fileSecrets([]string{values})
-	for _, want := range []string{"AlicePw-1a1a", "BobPw-2b2b", "CiToken-3c3c", "DeployKey-4d4d", "CarolPw-7g7g", "ListedToken-8h8h"} {
+	for _, want := range []string{"AlicePw-1a1a", "BobPw-2b2b", "CiToken-3c3c", "DeployKey-4d4d", "CarolPw-7g7g", "ListedToken-8h8h",
+		"ListedValue-9i9i", "ListedPw-0j0j", "NestedPw-5e5e", "DeepPw-6f6f", "SharedPw-1k1k",
+		"NestedTlsKey-2l2l", "RenderUser-3m3m"} {
 		if !slices.Contains(got, want) {
 			t.Errorf("fileSecrets is missing %q: %q", want, got)
 		}
@@ -796,7 +814,8 @@ passwordUpdateJob:
 	// A singular key holds a settings block, not credentials by name (review of #170).
 	for _, not := range []string{"db-secret-name", "other-secret-name", "password-key", "username-key-name", "username", "admin-user", "micro-preset",
 		"passwords-secret-name", "passwords-other-name", "passwords-key-name", "admin-password-key",
-		"ci-runner-name", "registry.example.com"} {
+		"ci-runner-name", "registry.example.com", "other-runner-name", "other.example.com",
+		"team-secret-name", "ref-secret-name", "ref-key-name"} {
 		if slices.Contains(got, not) {
 			t.Errorf("fileSecrets hides %q, which is no credential: %q", not, got)
 		}

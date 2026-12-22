@@ -2,9 +2,11 @@ package execx
 
 import (
 	"encoding/json"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode/utf8"
 )
 
@@ -79,7 +81,9 @@ func quoted(v string) []string {
 	q := strconv.Quote(v)
 	j, _ := json.Marshal(v)
 	single := strings.NewReplacer(`\`, `\\`, `'`, `\'`, "\n", `\n`, "\t", `\t`).Replace(v)
-	return []string{q[1 : len(q)-1], string(j[1 : len(j)-1]), single}
+	// toYaml writes a value with a ' in single quotes and doubles the quote (#199).
+	yamlSingle := strings.ReplaceAll(v, "'", "''")
+	return []string{q[1 : len(q)-1], string(j[1 : len(j)-1]), single, yamlSingle}
 }
 
 // SetValues returns the values of --set assignments as they may appear in a command's output:
@@ -99,7 +103,9 @@ func SetValues(sets []string) []string {
 		for _, a := range splitAssignments(set) {
 			_, v, ok := cutAssignment(a)
 			if !ok {
-				continue
+				// A piece with no =, as part2 in --set db.password=part1,part2 or a bare --set TOKEN,
+				// is a value the user meant, and helm prints it back: key "part2" has no value (#199).
+				v = a
 			}
 			s.add(v, minRedact)
 			addAll(unescape(v))
@@ -187,12 +193,43 @@ func unescape(s string) string {
 }
 
 // Redact replaces every occurrence of the given values in text with ***, longest first so a value
-// that contains another is hidden whole.
+// that contains another is hidden whole. A one-line value with spaces is also hidden where it was
+// folded (foldedPattern).
 func Redact(text string, values []string) string {
 	sorted := slices.Clone(values)
 	slices.SortFunc(sorted, func(a, b string) int { return len(b) - len(a) })
 	for _, v := range sorted {
 		text = strings.ReplaceAll(text, v, "***")
+		if re := foldedPattern(v); re != nil && strings.Contains(text, strings.Fields(v)[0]) {
+			text = re.ReplaceAllLiteralString(text, "***")
+		}
 	}
 	return text
+}
+
+// folded caches foldedPattern's expressions: Redact runs on every command's output.
+var folded sync.Map
+
+// foldedPattern matches a one-line value with spaces where toYaml folded it: a long value is broken
+// at a space onto an indented line, and in a double-quoted one a backslash may end the line or
+// start the next ("\ "), so the exact match misses it (#199). Between two words it takes spaces, or
+// one line break with spaces and those backslashes around it; a blank line or other text does not
+// match. A value with a newline is left to addLines, and one with no space cannot be folded.
+func foldedPattern(v string) *regexp.Regexp {
+	if strings.Contains(v, "\n") || !strings.Contains(v, " ") {
+		return nil
+	}
+	if re, ok := folded.Load(v); ok {
+		return re.(*regexp.Regexp)
+	}
+	words := strings.Fields(v)
+	if len(words) < 2 {
+		return nil
+	}
+	for i, w := range words {
+		words[i] = regexp.QuoteMeta(w)
+	}
+	re := regexp.MustCompile(strings.Join(words, `(?:[ \t]+|[ \t]*\\?\n[ \t]*\\?[ \t]*)`))
+	folded.Store(v, re)
+	return re
 }
