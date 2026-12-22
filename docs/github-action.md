@@ -33,14 +33,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: Git-Hospital/helmbulance@174c1b4ebe4607272e85cc3fadd782e45f3aae72 # v0.1.0
+      - uses: Git-Hospital/helmbulance@9c8cc0d2c4efac6a00e1ef298211ef9a15456a5c # v0.1.1
         with:
           chart: ./chart
           values: |
             ci/values.yaml
 ```
 
-Pin the Action to the full commit SHA of a release tag, with the tag in a comment, as for `actions/checkout` above. `v0.1.0` is commit `174c1b4`.
+Pin the Action to the full commit SHA of a release tag, with the tag in a comment, as for `actions/checkout` above. `v0.1.1` is commit `9c8cc0d`.
 
 ## Inputs
 
