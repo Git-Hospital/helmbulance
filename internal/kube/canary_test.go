@@ -34,9 +34,9 @@ exit 0
 
 func canaryClient(t *testing.T, files ...string) (*Client, string) {
 	t.Helper()
-	tries, interval := canaryTries, canaryInterval
-	t.Cleanup(func() { canaryTries, canaryInterval = tries, interval })
-	canaryTries, canaryInterval = 3, time.Millisecond
+	tries, interval := canaryTries, CanaryInterval
+	t.Cleanup(func() { canaryTries, CanaryInterval = tries, interval })
+	canaryTries, CanaryInterval = 3, time.Millisecond
 	bin, dir := t.TempDir(), t.TempDir()
 	if err := os.WriteFile(filepath.Join(bin, "kubectl"), []byte(fakeCanary), 0o755); err != nil {
 		t.Fatal(err)

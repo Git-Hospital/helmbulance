@@ -136,6 +136,14 @@ func (c *Client) ReadNetworkView(ctx context.Context, ns string) (NetworkView, e
 	return parseNetworkView(out)
 }
 
+// DeleteNetworkPolicies deletes every NetworkPolicy of ns: the control of network-isolation, which
+// shows that a closed port was closed by the policies and not by the pod itself.
+func (c *Client) DeleteNetworkPolicies(ctx context.Context, ns string) error {
+	_, err := c.Runner.Run(ctx, "kubectl", "--kubeconfig", c.Kubeconfig, "--namespace", ns,
+		"delete", "networkpolicies", "--all", "--wait=true", "--timeout=1m")
+	return err
+}
+
 type netItem struct {
 	Kind     string `json:"kind"`
 	Metadata struct {

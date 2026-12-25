@@ -33,9 +33,9 @@ exit 0
 
 func reachClient(t *testing.T, files map[string]string) (*Client, string) {
 	t.Helper()
-	tries, interval := reachTries, reachInterval
-	t.Cleanup(func() { reachTries, reachInterval = tries, interval })
-	reachTries, reachInterval = 3, time.Millisecond
+	tries, interval := reachTries, ReachInterval
+	t.Cleanup(func() { reachTries, ReachInterval = tries, interval })
+	reachTries, ReachInterval = 3, time.Millisecond
 	bin, dir := t.TempDir(), t.TempDir()
 	if err := os.WriteFile(filepath.Join(bin, "kubectl"), []byte(fakeReach), 0o755); err != nil {
 		t.Fatal(err)
