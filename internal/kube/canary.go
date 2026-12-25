@@ -12,12 +12,12 @@ import (
 	"time"
 )
 
-// Variables, not constants, so tests can shorten them.
+// Variables, not constants, so tests can shorten them; the scenario's tests set CanaryInterval.
 var (
-	// canaryTries and canaryInterval bound the probes on each side of the policy: the server may
+	// canaryTries and CanaryInterval bound the probes on each side of the policy: the server may
 	// take a moment to listen, and a CNI applies a NetworkPolicy asynchronously.
 	canaryTries    = 10
-	canaryInterval = time.Second
+	CanaryInterval = time.Second
 	// canaryCleanup bounds deleting the canary's namespace, which runs even after a cancel.
 	canaryCleanup = 2 * time.Minute
 )
@@ -103,7 +103,7 @@ func (c *Client) waitForServiceAccount(ctx context.Context, ns string) error {
 			select {
 			case <-ctx.Done():
 				return ctx.Err()
-			case <-time.After(canaryInterval):
+			case <-time.After(CanaryInterval):
 			}
 		}
 		if _, err = c.Runner.Run(ctx, "kubectl", "--kubeconfig", c.Kubeconfig, "--namespace", ns,
@@ -123,7 +123,7 @@ func (c *Client) probeUntil(ctx context.Context, ns, ip, port string, want bool)
 			select {
 			case <-ctx.Done():
 				return open, ctx.Err()
-			case <-time.After(canaryInterval):
+			case <-time.After(CanaryInterval):
 			}
 		}
 		// The shell prints the result, so kubectl exits 0 either way and an error is kubectl's own.

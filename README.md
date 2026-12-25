@@ -37,7 +37,7 @@ AI review can propose findings. Helmbulance only reports a finding once the clus
 | `helmbulance matrix` | Does the chart install and run on every supported Kubernetes version (1.34–1.37), and does the API server warn about what it creates? | **works** |
 | `reinstall` | After `helm uninstall` and `helm install`, do data and credentials come back? | **works** |
 | `gitops-render` | Does the chart render differently without cluster access, as Argo CD does (`lookup` returns nothing there)? Which Secret values would every sync overwrite? | **works** |
-| `network-isolation` | Are undeclared ports and bundled datastores unreachable from other namespaces, and is the NetworkPolicy actually enforced? | v0.1.x |
+| `network-isolation` | Are undeclared ports and bundled datastores unreachable from other namespaces, and is the NetworkPolicy actually enforced? | on `main`, opt-in: runs only with `--scenario network-isolation` |
 | `secret-rotation` | When a password changes, does every component that uses it restart and keep working? | v0.2 |
 | `immutable-fields` | Does a values change hit an immutable field (StatefulSet volume templates, selectors) and break the upgrade? | v0.2 |
 | `process-kill` | If a process inside the container dies, does the liveness probe notice? | v0.2 |

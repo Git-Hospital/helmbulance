@@ -81,7 +81,7 @@ There is no separate chart model in v0.1. The scenarios read what the chart crea
 |---|---|
 | Workloads | Containers, whether a readiness probe exists, update strategy, volumes, and env vars read from Secrets; Service ports are read separately |
 | Secrets | Which workload reads which key |
-| Network | Services (NetworkPolicies come with `network-isolation`, v0.1.x) |
+| Network | Services; `network-isolation` also reads EndpointSlices, NetworkPolicies and the pods' socket tables |
 | Storage | PVCs and StatefulSet volume templates |
 | Cluster-scoped resources | Read during setup and cleanup to remove objects a sandbox release kept. Scenarios run one at a time, so they do not collide |
 | `lookup` | Found statically in every template, subcharts included, then confirmed after install by comparing a client-side render with a server-side dry run |
@@ -98,7 +98,6 @@ There is no separate chart model in v0.1. The scenarios read what the chart crea
 - kind's defaults for the API server address (`127.0.0.1`); Helmbulance adds no port mappings.
 
 **Not built yet** (#54, #55):
-- A canary that proves NetworkPolicy enforcement when the sandbox starts (a deny-all policy and a test pod), so network scenarios report `INCONCLUSIVE` when it fails. It comes with `network-isolation` (v0.1.x).
 - Pod Security admission in `warn` and `audit` mode, with the reached level reported as information (#115). Enforcing it would stop many charts from installing and would change what is measured.
 - Memory and CPU limits on the node containers.
 
@@ -189,8 +188,10 @@ A run's deadline (`--run-timeout`), Ctrl-C or a SIGTERM to helmbulance (`kill`, 
 - Values are compared as keyed hashes, like every Secret comparison here. The server-side render prints Secrets in clear, so it is not a reproduce line.
 - Flux's helm-controller installs through the Helm SDK, where `lookup` works, so this is about tools that render with `helm template`.
 
-**`network-isolation`** (v0.1.x, after v0.1 on 8 November, as [0001](decisions/0001-v0.1-path.md) plans).
-- **Treatment:** the release with its NetworkPolicies. **Control:** the same release with the chart's NetworkPolicy objects removed for a moment. No values key is needed.
+**`network-isolation`** (v0.1.x, opt-in: it runs only with `--scenario network-isolation` until its fixture pair is in, #182).
+- **Canary:** first, in a namespace of its own, a deny-all policy must cut a client off from a server it reached. When it does not, the CNI enforces nothing and the scenario is `INCONCLUSIVE`.
+- **Treatment:** the release with its NetworkPolicies, once its pods have settled: every listening port is tried from a pod in another namespace. **Control:** the ports that stayed closed, tried again with the NetworkPolicies deleted. One that opens then was closed by a policy; one that stays closed is named in the summary and not credited to them. No values key is needed. The control runs last, so the policies are not put back.
+- **`INCONCLUSIVE`:** a pod whose ports could not be read or that is not ready, unless another port already gave a finding, and a release where nothing opened even without the policies.
 - **Port discovery:** read `/proc/net/tcp{,6}` from an ephemeral container in each pod's network namespace. `containerPort` is informational only, and the ports that matter are often not declared.
 - **Output:** an access matrix (source namespace × destination port). A finding is raised only for listeners that no Service exposes and for ports of bundled datastores reachable from foreign namespaces. A reachable Service port on its own is not a defect.
   - `HB-NI-001` (high): a datastore port (a known database or broker image on its usual port) reachable from another namespace, when the datastore is **bundled**: some workload of the release is no part of a datastore. A workload is part of one when it listens on a datastore port, or one of its images runs a datastore or a pool or proxy in front of one (pgpool, pgbouncer, proxysql, maxscale).

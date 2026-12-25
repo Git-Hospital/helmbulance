@@ -28,8 +28,9 @@ func TestStartPodIsHardened(t *testing.T) {
 	}
 	var pod struct {
 		Spec struct {
-			AutomountServiceAccountToken *bool `json:"automountServiceAccountToken"`
-			SecurityContext              struct {
+			AutomountServiceAccountToken  *bool  `json:"automountServiceAccountToken"`
+			TerminationGracePeriodSeconds *int64 `json:"terminationGracePeriodSeconds"`
+			SecurityContext               struct {
 				RunAsNonRoot   *bool `json:"runAsNonRoot"`
 				RunAsUser      int64 `json:"runAsUser"`
 				SeccompProfile struct {
@@ -58,6 +59,9 @@ func TestStartPodIsHardened(t *testing.T) {
 	s := pod.Spec
 	if s.AutomountServiceAccountToken == nil || *s.AutomountServiceAccountToken {
 		t.Error("the ServiceAccount token is mounted")
+	}
+	if g := s.TerminationGracePeriodSeconds; g == nil || *g != 1 {
+		t.Error("the pod keeps the default 30 s to stop, which its shell never uses")
 	}
 	if s.SecurityContext.RunAsNonRoot == nil || !*s.SecurityContext.RunAsNonRoot || s.SecurityContext.RunAsUser == 0 {
 		t.Error("the pod may run as root")

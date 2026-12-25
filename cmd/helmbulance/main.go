@@ -48,7 +48,12 @@ var scenarios = []scenario.Scenario{
 	scenario.ZeroDowntime{},
 	scenario.Reinstall{},
 	scenario.GitopsRender{},
+	scenario.NetworkIsolation{},
 }
+
+// optIn are the scenarios that run only when --scenario names them: new ones whose verdicts have
+// not been tried on enough charts to be part of every run (#182).
+var optIn = map[string]bool{scenario.NetworkIsolation{}.Name(): true}
 
 type multiFlag []string
 
@@ -92,7 +97,11 @@ func main() {
 		os.Exit(scanCmd(os.Args[2:]))
 	case "list-scenarios":
 		for _, s := range scenarios {
-			fmt.Printf("%-24s %s\n", s.Name(), s.Description())
+			note := ""
+			if optIn[s.Name()] {
+				note = " Runs only with --scenario " + s.Name() + "."
+			}
+			fmt.Printf("%-24s %s%s\n", s.Name(), s.Description(), note)
 		}
 	default:
 		usage()
@@ -244,9 +253,10 @@ func test(args []string) int {
 	return exitCode(rep.Worst(), ctx.Err() != nil)
 }
 
+// pick returns the scenarios names asks for, or without names every one that is not opt-in.
 func pick(names []string) ([]scenario.Scenario, error) {
 	if len(names) == 0 {
-		return scenarios, nil
+		return slices.DeleteFunc(slices.Clone(scenarios), func(s scenario.Scenario) bool { return optIn[s.Name()] }), nil
 	}
 	var out []scenario.Scenario
 	seen := make(map[string]bool, len(names))
