@@ -126,8 +126,7 @@ func imageIs(image string, names []string) bool {
 // HB-NI-002 (review of #186).
 //
 // It is decided from listening sockets only: an app that listens on nothing, such as a worker,
-// is not seen, and its bundled Redis is then a note. The step that runs this (#182, step 4) can
-// pass the release's workloads to close that gap.
+// is not seen, and its bundled Redis is then a note.
 //
 // The evidence about policies holds only where they are enforced: call this only after the CNI
 // canary passed. hostNetwork pods list the node's sockets and are not subject to NetworkPolicy,
