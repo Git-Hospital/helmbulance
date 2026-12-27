@@ -958,3 +958,24 @@ func TestWritePartialMatrixIsAttributed(t *testing.T) {
 		t.Errorf("partial matrix report: verdict %s, first result %+v; want INCONCLUSIVE with no HB-K8S-001", got.Verdict, got.Results[0])
 	}
 }
+
+// The shapes from #203: short lines of an htpasswd file and of a config under a credential key,
+// as a chart's {{ fail (toYaml .Values) }} prints them, are hidden through the runner.
+func TestSetSecretsHidesShortSecretLines(t *testing.T) {
+	values := filepath.Join(t.TempDir(), "values.yaml")
+	body := "auth:\n  htpasswd: |\n    alice:Pw1a2b3c\n    bob:Pw4d5e6f\n  password: |\n    token=Tk-91xq7\n    url=https://example.com\n"
+	if err := os.WriteFile(values, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runner := execx.NewSandboxRunner()
+	setSecrets(runner, nil, []string{values})
+	_, stderr, _ := runner.RunCapture(t.Context(), "/bin/sh", "-c", `cat "$0" >&2; exit 1`, values)
+	for _, leak := range []string{"Pw1a2b3c", "Pw4d5e6f", "Tk-91xq7", "example.com"} {
+		if strings.Contains(string(stderr), leak) {
+			t.Errorf("stderr shows %q:\n%s", leak, stderr)
+		}
+	}
+	if !strings.Contains(string(stderr), "  htpasswd: |\n") {
+		t.Errorf("stderr lost the keys:\n%s", stderr)
+	}
+}
