@@ -178,6 +178,47 @@ func (s *secretSet) addLines(v string) {
 	}
 }
 
+// SecretLines returns the lines of multi-line values that SecretValues leaves out for being shorter
+// than minLine, from minRedact on, each once. RedactLines hides them only where one is a whole
+// line of the output: helm prints a value it quotes back one line per line, as a chart's
+// {{ fail (toYaml .Values) }} does, so htpasswd entries and short tokens stand alone there, while
+// the same word inside a command line ("helm template hb ./hb") stays readable (#203).
+func SecretLines(values []string) []string {
+	var s secretSet
+	for _, v := range values {
+		if !strings.Contains(v, "\n") {
+			continue
+		}
+		for _, line := range strings.Split(v, "\n") {
+			line = strings.TrimSpace(line)
+			if n := utf8.RuneCountInString(line); n < minLine && !strings.HasPrefix(line, "-----") {
+				s.add(line, minRedact)
+			}
+		}
+	}
+	return s.values
+}
+
+// RedactLines replaces each line of text that is, without its indent and trailing space, one of
+// lines with ***, keeping the indent and the trailing space.
+func RedactLines(text string, lines []string) string {
+	if len(lines) == 0 {
+		return text
+	}
+	hide := make(map[string]bool, len(lines))
+	for _, l := range lines {
+		hide[l] = true
+	}
+	out := strings.Split(text, "\n")
+	for i, line := range out {
+		if v := strings.TrimSpace(line); hide[v] {
+			start := strings.Index(line, v)
+			out[i] = line[:start] + "***" + line[start+len(v):]
+		}
+	}
+	return strings.Join(out, "\n")
+}
+
 func unescape(s string) string {
 	var b strings.Builder
 	escaped := false

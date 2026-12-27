@@ -206,3 +206,34 @@ func TestSecretValuesHidesAYAMLSingleQuotedValue(t *testing.T) {
 		t.Errorf("Redact left the value:\n%s", got)
 	}
 }
+
+// A 4-15 character line of a multi-line secret is too short to hide wherever it appears
+// (TestSecretValuesSkipsShortLines), but where helm prints the value back, as a chart's
+// {{ fail (toYaml .Values) }} does, each line stands alone after its indent: there it is hidden,
+// and the same text inside another line is not (#203).
+func TestRedactLinesHidesAShortLineThatStandsAlone(t *testing.T) {
+	values := []string{"alice:Pw1a2b3c\nbob:Pw4d5e6f\n", "token=Tk-91xq7\nurl=https://example.com\ntrue\n"}
+	text := "Error: execution error at (hb/templates/fail.yaml:1:4): auth:\n" +
+		"  htpasswd: |\n    alice:Pw1a2b3c\n    bob:Pw4d5e6f  \r\n" +
+		"  config: |\n    token=Tk-91xq7\n    url=https://example.com\n    true\n" +
+		"user alice:Pw1a2b3c-admin"
+	want := "Error: execution error at (hb/templates/fail.yaml:1:4): auth:\n" +
+		"  htpasswd: |\n    ***\n    ***  \r\n" +
+		"  config: |\n    ***\n    ***\n    true\n" +
+		"user alice:Pw1a2b3c-admin"
+	if got := RedactLines(Redact(text, SecretValues(values)), SecretLines(values)); got != want {
+		t.Errorf("got:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+// SecretLines leaves the lines Redact already hides (from minLine), lines shorter than minRedact,
+// YAML constants and PEM armor out, and keeps each line once.
+func TestSecretLines(t *testing.T) {
+	got := SecretLines([]string{
+		"short-pw\nabc\nLongEnoughLine-1a1a1a\nfalse\n-----END-----\nshort-pw\n",
+		"one line, not split",
+	})
+	if want := []string{"short-pw"}; !slices.Equal(got, want) {
+		t.Errorf("SecretLines = %q, want %q", got, want)
+	}
+}
