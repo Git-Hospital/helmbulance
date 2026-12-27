@@ -230,10 +230,10 @@ func TestRedactLinesHidesAShortLineThatStandsAlone(t *testing.T) {
 // YAML constants and PEM armor out, and keeps each line once.
 func TestSecretLines(t *testing.T) {
 	got := SecretLines([]string{
-		"short-pw\nabc\nLongEnoughLine-1a1a1a\nfalse\n-----END-----\nshort-pw\n",
+		"short-pw\nabc\nabcd\nfifteen-chars-x\nsixteen-chars-xx\nfalse\n-----END-----\nshort-pw\n",
 		"one line, not split",
 	})
-	if want := []string{"short-pw"}; !slices.Equal(got, want) {
+	if want := []string{"short-pw", "abcd", "fifteen-chars-x"}; !slices.Equal(got, want) {
 		t.Errorf("SecretLines = %q, want %q", got, want)
 	}
 }
