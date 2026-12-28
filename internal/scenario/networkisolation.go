@@ -89,6 +89,12 @@ func (s NetworkIsolation) Run(ctx context.Context, env *Env) (res Result) {
 		return inconclusive(res, "could not read the pods, Services and NetworkPolicies", err)
 	}
 
+	var hostNetwork []string
+	for _, pod := range view.HostNetwork {
+		hostNetwork = append(hostNetwork, "`"+pod.Name+"`")
+	}
+	onNode := note("not checked, since they use the node's network", hostNetwork)
+
 	var probes []isolationProbe
 	for _, pod := range view.Pods {
 		listeners, err := env.Kube.Listeners(ctx, ns, pod.Name, busyboxImage, listenersTimeout)
@@ -107,7 +113,7 @@ func (s NetworkIsolation) Run(ctx context.Context, env *Env) (res Result) {
 			return notAllSeen(res, unseen)
 		}
 		res.Verdict = Skipped
-		res.Summary = "no pod of the release listens on a TCP port that other pods could reach"
+		res.Summary = withNotes("no pod with a network of its own listens on a TCP port that other pods could reach", onNode)
 		return res
 	}
 
@@ -164,7 +170,7 @@ func (s NetworkIsolation) Run(ctx context.Context, env *Env) (res Result) {
 			res.Summary += fmt.Sprintf("; the chart's NetworkPolicies close %d", len(blocked))
 		}
 	}
-	res.Summary = withNotes(res.Summary, notes...)
+	res.Summary = withNotes(res.Summary, append(notes, onNode)...)
 	return res
 }
 

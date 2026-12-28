@@ -60,6 +60,9 @@ func TestReadNetworkView(t *testing.T) {
 	for _, p := range v.Pods {
 		names = append(names, p.Name+"="+p.Workload)
 	}
+	if len(v.HostNetwork) != 1 || v.HostNetwork[0].Name != "node-exporter-x" || v.HostNetwork[0].Workload != "DaemonSet/node-exporter" {
+		t.Errorf("hostNetwork pods %+v, want node-exporter-x alone", v.HostNetwork)
+	}
 	// The hostNetwork, finished and unscheduled pods are left out.
 	if want := []string{"web-7b5b8666f-abcde=Deployment/web", "db-0=StatefulSet/db", "bare="}; !reflect.DeepEqual(names, want) {
 		t.Errorf("pods %q, want %q", names, want)

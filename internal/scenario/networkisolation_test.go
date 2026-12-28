@@ -282,6 +282,56 @@ func TestNetworkIsolationSkipped(t *testing.T) {
 	}
 }
 
+// onHostNetwork puts the named pods of view.json on the node's network.
+func onHostNetwork(t *testing.T, files map[string]string, names ...string) {
+	t.Helper()
+	var view struct {
+		Items []map[string]any `json:"items"`
+	}
+	if err := json.Unmarshal([]byte(files["view.json"]), &view); err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range view.Items {
+		if name, _ := item["metadata"].(map[string]any)["name"].(string); item["kind"] == "Pod" && slices.Contains(names, name) {
+			item["spec"].(map[string]any)["hostNetwork"] = true
+		}
+	}
+	b, err := json.Marshal(view)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files["view.json"] = string(b)
+}
+
+// A pod on the node's network is not probed, and every verdict says so.
+func TestNetworkIsolationNamesHostNetworkPods(t *testing.T) {
+	for name, c := range map[string]struct {
+		open string
+		host []string
+		want string
+	}{
+		"PASS":    {"10.244.0.8 8080\n", []string{"redis"}, Pass},
+		"FAIL":    {"10.244.0.8 8080\n10.244.0.8 9090\n", []string{"redis"}, Fail},
+		"SKIPPED": {"", []string{"web", "redis"}, Skipped},
+	} {
+		t.Run(name, func(t *testing.T) {
+			files := isolationRelease(false)
+			files["open"] = c.open
+			if c.want == Pass {
+				files["ports.web"] = socketTable(8080)
+			}
+			onHostNetwork(t, files, c.host...)
+			res, calls := runIsolation(t, files)
+			if res.Verdict != c.want || !strings.Contains(res.Summary, "not checked, since they use the node's network: ") || !strings.Contains(res.Summary, "`redis`") {
+				t.Errorf("%s: %s; want %s naming redis as not checked", res.Verdict, res.Summary, c.want)
+			}
+			if strings.Contains(calls, "debug redis") {
+				t.Error("the node's sockets were read as the pod's")
+			}
+		})
+	}
+}
+
 // Each port is tried at the pod addresses its socket takes connections on, once.
 func TestIsolationProbes(t *testing.T) {
 	v4, v6 := netip.MustParseAddr("10.244.0.8"), netip.MustParseAddr("fd00::8")
