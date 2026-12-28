@@ -221,22 +221,50 @@ func TestNetworkIsolationControlOpensAnUnselectedPod(t *testing.T) {
 	}
 }
 
-// A port that stays closed without the policies is not credited to them.
+// A Service port that stays closed without the policies is not credited to them.
 func TestNetworkIsolationControl(t *testing.T) {
 	files := isolationRelease(true)
-	files["control"] = "10.244.0.7 6379\n"
+	files["open"] = ""
 	res, _ := runIsolation(t, files)
-	if res.Verdict != Pass || !strings.Contains(res.Summary, "NetworkPolicies close 1;") ||
-		!strings.Contains(res.Summary, "closed even without the chart's NetworkPolicies, so not credited to them: `web` port 9090") {
-		t.Errorf("%s: %s; want 9090 named as not closed by a policy", res.Verdict, res.Summary)
+	if res.Verdict != Pass || !strings.Contains(res.Summary, "NetworkPolicies close 2;") ||
+		!strings.Contains(res.Summary, "closed even without the chart's NetworkPolicies, so not credited to them: `web` port 8080") {
+		t.Errorf("%s: %s; want 8080 named as not closed by a policy", res.Verdict, res.Summary)
 	}
 }
 
-// Without any policy there is nothing to take away: no second probe, and no credit.
-func TestNetworkIsolationClosedWithoutPolicies(t *testing.T) {
-	res, calls := runIsolation(t, isolationRelease(false))
-	if res.Verdict != Pass || strings.Contains(res.Summary, "NetworkPolicies close") || strings.Contains(calls, "delete networkpolicies") {
-		t.Errorf("%s: %s; want PASS with no port credited to a policy", res.Verdict, res.Summary)
+// A port that would be a finding if open, and that never opened though no policy closed it, was not
+// shown to be closed to other namespaces: no PASS, whatever else opened.
+func TestNetworkIsolationNeverOpened(t *testing.T) {
+	for name, c := range map[string]struct {
+		policies bool
+		control  string
+		want     string
+	}{
+		"no policy, nothing to take away": {false, "", "kept out: `web` port 9090, `redis` port 6379"},
+		"the datastore":                   {true, "10.244.0.8 9090\n", "kept out: `redis` port 6379"},
+		"the port behind no Service":      {true, "10.244.0.7 6379\n", "kept out: `web` port 9090"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			files := isolationRelease(c.policies)
+			files["control"] = c.control
+			res, calls := runIsolation(t, files)
+			if res.Verdict != Inconclusive || !strings.HasSuffix(res.Summary, c.want) || len(res.Findings) != 0 {
+				t.Errorf("%s: %s; want INCONCLUSIVE ending in %q", res.Verdict, res.Summary, c.want)
+			}
+			if strings.Contains(calls, "delete networkpolicies") != c.policies {
+				t.Errorf("policies deleted: %v, want %v", !c.policies, c.policies)
+			}
+		})
+	}
+}
+
+// When nothing opened, the summary still says which pods were not read.
+func TestNetworkIsolationNothingOpenedNamesUnreadPods(t *testing.T) {
+	files := isolationRelease(true)
+	files["open"], files["control"], files["fail.debug redis"] = "", "", ""
+	res, _ := runIsolation(t, files)
+	if res.Verdict != Inconclusive || !strings.Contains(res.Summary, "none of the 2 listening port(s) opened") || !strings.Contains(res.Summary, "ports of pod `redis` could not be read") {
+		t.Errorf("%s: %s; want INCONCLUSIVE naming redis as unread", res.Verdict, res.Summary)
 	}
 }
 

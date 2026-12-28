@@ -25,7 +25,8 @@ const listenersTimeout = 2 * time.Minute
 // is HB-NI-001, and a port no Service exposes that opens is HB-NI-002 (isolationFindings). Control:
 // the ports that stayed closed, tried again with the policies deleted. One that opens then was
 // closed by a policy that selects its pod, and is reachable when none does; one that does not open
-// was not closed by any, so a PASS does not credit the policies with it. The CNI canary runs first, since a cluster that does not enforce NetworkPolicy
+// was not closed by any, so a PASS does not credit the policies with it, and there is no PASS when
+// it would be a finding if open. The CNI canary runs first, since a cluster that does not enforce NetworkPolicy
 // shows nothing about the chart's.
 type NetworkIsolation struct{}
 
@@ -140,7 +141,15 @@ func (s NetworkIsolation) Run(ctx context.Context, env *Env) (res Result) {
 	}
 	res.Findings = findings
 
-	notes = append(notes, note("closed even without the chart's NetworkPolicies, so not credited to them", neverOpen))
+	var stayedClosed, unproven []string
+	for _, s := range neverOpen {
+		name := fmt.Sprintf("`%s` port %d", s.Pod, s.Port)
+		stayedClosed = append(stayedClosed, name)
+		if defectIfOpen(sockets, s) {
+			unproven = append(unproven, name)
+		}
+	}
+	notes = append(notes, note("closed even without the chart's NetworkPolicies, so not credited to them", stayedClosed))
 
 	switch {
 	case len(findings) > 0:
@@ -156,9 +165,16 @@ func (s NetworkIsolation) Run(ctx context.Context, env *Env) (res Result) {
 		// Nothing ever opened, so the probe itself was never seen to work against this release.
 		res.Verdict = Inconclusive
 		res.Summary = fmt.Sprintf("none of the %d listening port(s) opened to another namespace, with or without the chart's NetworkPolicies, so nothing shows what keeps them closed", len(sockets))
+		res.Summary = withNotes(res.Summary, note("not checked", unseen), onNode)
 		return res
 	case len(unseen) > 0:
 		return notAllSeen(res, unseen)
+	case len(unproven) > 0:
+		// Closed for a reason the run did not see, such as a pod that crashed after it settled: open,
+		// each would be a finding, so a PASS would vouch for what was never tested.
+		res.Verdict = Inconclusive
+		res.Summary = withNotes("some ports that should not be open stayed closed without a NetworkPolicy to close them, so nothing shows that other namespaces are kept out: "+strings.Join(unproven, ", "), onNode)
+		return res
 	default:
 		res.Verdict = Pass
 		res.Summary = fmt.Sprintf("another namespace reaches %d of %d listening port(s), none of them a bundled datastore or a port no Service exposes", reached, len(sockets))
@@ -229,12 +245,12 @@ func targetsOf(probes []isolationProbe) []netip.AddrPort {
 }
 
 // isolationControl tries the closed ports again without the namespace's NetworkPolicies. It counts
-// those that open now and that a policy had closed, and names those that stay closed. A port that
+// those that open now and that a policy had closed, and returns those that stay closed. A port that
 // opens now though no policy selects its pod was closed for a moment only, by a restarting container
 // say: nothing keeps other namespaces out, so it is marked reachable and judged like the rest. With
 // no policy in the namespace there is nothing to take away, and none was closed by one. It runs
 // last: the policies are not put back, since the release is removed next.
-func isolationControl(ctx context.Context, env *Env, ns string, view kube.NetworkView, probes []isolationProbe) (blocked int, neverOpen []string, err error) {
+func isolationControl(ctx context.Context, env *Env, ns string, view kube.NetworkView, probes []isolationProbe) (blocked int, neverOpen []isolatedSocket, err error) {
 	var closed []*isolationProbe
 	var targets []netip.AddrPort
 	for i := range probes {
@@ -255,7 +271,7 @@ func isolationControl(ctx context.Context, env *Env, ns string, view kube.Networ
 	for _, p := range closed {
 		switch {
 		case !p.opened(open):
-			neverOpen = append(neverOpen, fmt.Sprintf("`%s` port %d", p.Pod, p.Port))
+			neverOpen = append(neverOpen, p.isolatedSocket)
 		case len(p.Policies) > 0:
 			blocked++
 		default:
@@ -263,6 +279,16 @@ func isolationControl(ctx context.Context, env *Env, ns string, view kube.Networ
 		}
 	}
 	return blocked, neverOpen, nil
+}
+
+// defectIfOpen reports whether s, one of sockets, would be a finding if another namespace reached it.
+func defectIfOpen(sockets []isolatedSocket, s isolatedSocket) bool {
+	trial := slices.Clone(sockets)
+	for i := range trial {
+		trial[i].Reachable = trial[i].Pod == s.Pod && trial[i].Port == s.Port
+	}
+	findings, _ := isolationFindings(trial)
+	return len(findings) > 0
 }
 
 // notAllSeen is the result when nothing wrong was found but part of the release was not checked.
