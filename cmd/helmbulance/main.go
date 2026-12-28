@@ -7,6 +7,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"os/exec"
@@ -96,16 +97,20 @@ func main() {
 	case "scan":
 		os.Exit(scanCmd(os.Args[2:]))
 	case "list-scenarios":
-		for _, s := range scenarios {
-			note := ""
-			if optIn[s.Name()] {
-				note = " Runs only with --scenario " + s.Name() + "."
-			}
-			fmt.Printf("%-24s %s%s\n", s.Name(), s.Description(), note)
-		}
+		listScenarios(os.Stdout)
 	default:
 		usage()
 		os.Exit(exitError)
+	}
+}
+
+func listScenarios(w io.Writer) {
+	for _, s := range scenarios {
+		note := ""
+		if optIn[s.Name()] {
+			note = " Runs only with --scenario " + s.Name() + "."
+		}
+		fmt.Fprintf(w, "%-24s %s%s\n", s.Name(), s.Description(), note)
 	}
 }
 
