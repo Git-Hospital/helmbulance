@@ -33,6 +33,9 @@ type Runner struct {
 	// Secrets are values (from --set) that are replaced with *** in error text, since helm can
 	// quote them in schema errors and chart fail messages.
 	Secrets []string
+	// SecretLines are short lines of multi-line secrets, replaced only where one is a whole line of
+	// the text (RedactLines).
+	SecretLines []string
 	// Paths are local paths replaced in the transcript and in error text, as path → placeholder:
 	// $HOME holds the user name, and the state dir holds the sandbox kubeconfig.
 	Paths map[string]string
@@ -97,7 +100,7 @@ func (r *Runner) errorText(stderr string) string {
 
 // hide removes the secrets and URL credentials from text that goes into a report.
 func (r *Runner) hide(text string) string {
-	return r.HidePaths(RedactURLs(Redact(text, r.Secrets)))
+	return r.HidePaths(RedactURLs(RedactLines(Redact(text, r.Secrets), r.SecretLines)))
 }
 
 // Hide is hide exported, so the report package can apply the same masking (secret values, URL

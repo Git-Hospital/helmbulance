@@ -161,7 +161,7 @@ func test(args []string) int {
 	}
 
 	runner := execx.NewSandboxRunner()
-	runner.Secrets = append(execx.SetValues(sets), execx.SecretValues(fileSecrets(files))...)
+	setSecrets(runner, sets, files)
 	runner.Paths = localPaths()
 	started := time.Now()
 	warnUnrecorded(ctx, runner)
@@ -352,6 +352,14 @@ func refuseMissingTools(tools ...string) bool {
 	}
 	fmt.Fprintf(os.Stderr, "not found in PATH: %s. This command needs %s.\n", strings.Join(missing, ", "), strings.Join(tools, ", "))
 	return true
+}
+
+// setSecrets gives the runner the values to hide from reports: the --set values, and the secret
+// values of local -f files with the short lines of their multi-line ones.
+func setSecrets(runner *execx.Runner, sets, files []string) {
+	values := fileSecrets(files)
+	runner.Secrets = append(execx.SetValues(sets), execx.SecretValues(values)...)
+	runner.SecretLines = execx.SecretLines(values)
 }
 
 // fileSecrets returns the values in local -f files that a key names as a credential or TLS
@@ -786,7 +794,7 @@ func matrixCmd(args []string) int {
 	defer stopTimeout()
 
 	runner := execx.NewSandboxRunner()
-	runner.Secrets = append(execx.SetValues(sets), execx.SecretValues(fileSecrets(files))...)
+	setSecrets(runner, sets, files)
 	runner.Paths = localPaths()
 	started := time.Now()
 	warnUnrecorded(ctx, runner)
@@ -855,7 +863,7 @@ func scanCmd(args []string) int {
 	ctx, stop := interruptContext()
 	defer stop()
 	runner := execx.NewSandboxRunner()
-	runner.Secrets = append(execx.SetValues(sets), execx.SecretValues(fileSecrets(files))...)
+	setSecrets(runner, sets, files)
 	runner.Paths = localPaths()
 	started := time.Now()
 	rep := &report.Report{
