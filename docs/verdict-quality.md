@@ -44,6 +44,8 @@ CI splits the table into three shards per Helm version (`-shard 1/3`), and each 
 | Absent in the fixed twin | Runs of the fixed twins that stayed free of it, of all their runs. Less than all is a false alarm (false positive). |
 | Seen elsewhere | Runs of any other case that gave the finding. Anything but 0 is a false alarm. |
 
+`0 of 0` means that the case is in another shard: a pair is often split over two.
+
 A second table lists every run with its exit code, its findings and how it differs from the table.
 
 ## Adding a finding

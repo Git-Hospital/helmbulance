@@ -81,8 +81,7 @@ jobs:
     name: verdicts (Helm ${{ matrix.major }}, shard ${{ matrix.shard }})
     needs: test
     runs-on: ubuntu-24.04
-    # With the timings of 28 December the longest shard takes about 31 minutes; the nightly run makes
-    # three passes.
+    # The longest shard took 30 minutes on 28 December; the nightly run makes three passes.
     timeout-minutes: ${{ github.event_name == 'schedule' && 150 || 50 }}
     permissions:
       contents: read
@@ -90,7 +89,7 @@ jobs:
       fail-fast: false
       matrix:
         major: [4, 3]
-        # 1 to SHARDS below; go test ./tools/verdicts checks that none is missing.
+        # 1 to SHARDS below; go test ./tools/verdicts checks this job and the gate after it.
         shard: [1, 2, 3]
         include:
           - major: 4
