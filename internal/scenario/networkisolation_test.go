@@ -184,7 +184,10 @@ func TestNetworkIsolationFindsOpenPorts(t *testing.T) {
 
 // The policies close Redis and the admin port, and the control shows that they do.
 func TestNetworkIsolationPolicies(t *testing.T) {
-	res, _ := runIsolation(t, isolationRelease(true))
+	res, calls := runIsolation(t, isolationRelease(true))
+	if !strings.Contains(calls, "--namespace hb-isolation delete networkpolicies --all") {
+		t.Errorf("the control did not delete the policies of the release's namespace; calls:\n%s", calls)
+	}
 	if res.Verdict != Pass || !strings.Contains(res.Summary, "reaches 1 of 3 listening port(s)") || !strings.Contains(res.Summary, "NetworkPolicies close 2") {
 		t.Errorf("%s: %s; want PASS, 1 of 3 reached, 2 closed by the policies", res.Verdict, res.Summary)
 	}

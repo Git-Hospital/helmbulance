@@ -102,6 +102,19 @@ func TestReadNetworkView(t *testing.T) {
 	}
 }
 
+// The control deletes every policy of the release's namespace, and nothing outside it.
+func TestDeleteNetworkPolicies(t *testing.T) {
+	c := fakeKubectl(t, "")
+	args := filepath.Join(t.TempDir(), "args")
+	t.Setenv("FAKE_ARGS", args)
+	if err := c.DeleteNetworkPolicies(t.Context(), "ns"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(args); !strings.Contains(string(got), "--namespace ns delete networkpolicies --all --wait=true") {
+		t.Errorf("kubectl %s, want every NetworkPolicy of ns deleted, and waited for", got)
+	}
+}
+
 func TestLabelSelectorMatches(t *testing.T) {
 	sel := func(js string) LabelSelector {
 		var s LabelSelector
