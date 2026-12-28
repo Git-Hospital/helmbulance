@@ -182,19 +182,21 @@ jobs:
           [ "$RESULT" = success ]
 
   # How many small changes to the code the unit tests notice, per package (docs/verdict-quality.md).
-  # Report only: it has no threshold and is not a required check.
-  mutation:
-    name: mutation (report)
+  # Report only: it has no threshold and is not a required check. internal/scenario runs each of its
+  # mutants against two minutes of tests, so it takes 40 to 50 minutes alone, and with #207 the single
+  # job passed its limit of 60 before it wrote anything. The shards split the files of every package.
+  mutation-shard:
+    name: mutation (shard ${{ matrix.shard }})
     needs: test
     runs-on: ubuntu-24.04
-    # internal/scenario runs every mutant against the package's tests, so the time grows with both.
-    # #158 took it from 614 mutants and 89 s of tests to 702 and 111 s, and the job from 24 minutes
-    # to past 30. At 710 mutants the job takes 33 to 39 minutes, internal/scenario about 30 of them,
-    # but on a slower runner every package takes about a third longer, and three runs on 16 and 17
-    # December were cancelled at 45 before writing the report. 60 leaves room for that.
-    timeout-minutes: 60
+    timeout-minutes: 45
     permissions:
       contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        # As many as the report below asks for; it fails when one is missing.
+        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -203,8 +205,37 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
-      # tee: the report is in the job log as well as in the summary.
-      - run: scripts/mutation.sh "$RUNNER_TEMP/mutation" | tee -a "$GITHUB_STEP_SUMMARY"
+      - run: scripts/mutation.sh -shard "$SHARD/$SHARDS" "$RUNNER_TEMP/mutation"
+        env:
+          SHARD: ${{ matrix.shard }}
+          SHARDS: ${{ strategy.job-total }}
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: mutation-shard-${{ matrix.shard }}
+          path: ${{ runner.temp }}/mutation
+          overwrite: true # a shard that is run again
+          retention-days: 7
+
+  mutation:
+    name: mutation (report)
+    needs: mutation-shard
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: mutation-shard-*
+          path: ${{ runner.temp }}/mutation
+          merge-multiple: true
+      # tee: the report is in the job log as well as in the summary. bash by name sets pipefail, so a
+      # missing shard fails the job.
+      - run: scripts/mutation.sh -report 3 "$RUNNER_TEMP/mutation" | tee -a "$GITHUB_STEP_SUMMARY"
+        shell: bash
 
   # The composite Action (action.yml) on one fixture pair. The fixed twin runs with variables that
   # would point helm at another cluster; the Action must drop them, or helm fails to connect. It runs
