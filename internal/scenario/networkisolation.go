@@ -135,7 +135,8 @@ func (s NetworkIsolation) Run(ctx context.Context, env *Env) (res Result) {
 			reached++
 		}
 	}
-	findings, notes := isolationFindings(sockets)
+	app := shipsApp(view)
+	findings, notes := isolationFindings(sockets, app)
 	for i := range findings {
 		findings[i].Reproduce = repro
 	}
@@ -145,7 +146,7 @@ func (s NetworkIsolation) Run(ctx context.Context, env *Env) (res Result) {
 	for _, s := range neverOpen {
 		name := fmt.Sprintf("`%s` port %d", s.Pod, s.Port)
 		stayedClosed = append(stayedClosed, name)
-		if defectIfOpen(sockets, s) {
+		if defectIfOpen(sockets, app, s) {
 			unproven = append(unproven, name)
 		}
 	}
@@ -282,12 +283,12 @@ func isolationControl(ctx context.Context, env *Env, ns string, view kube.Networ
 }
 
 // defectIfOpen reports whether s, one of sockets, would be a finding if another namespace reached it.
-func defectIfOpen(sockets []isolatedSocket, s isolatedSocket) bool {
+func defectIfOpen(sockets []isolatedSocket, app bool, s isolatedSocket) bool {
 	trial := slices.Clone(sockets)
 	for i := range trial {
 		trial[i].Reachable = trial[i].Pod == s.Pod && trial[i].Port == s.Port
 	}
-	findings, _ := isolationFindings(trial)
+	findings, _ := isolationFindings(trial, app)
 	return len(findings) > 0
 }
 

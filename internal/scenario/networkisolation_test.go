@@ -203,6 +203,33 @@ func TestNetworkIsolationPolicyThatAllows(t *testing.T) {
 	}
 }
 
+// An app makes the Redis beside it a bundled one, also when nobody saw the app listen. A Job does
+// not: a chart that is only the datastore runs its setup in one.
+func TestNetworkIsolationAppThatDoesNotListen(t *testing.T) {
+	for name, c := range map[string]struct {
+		change func(files map[string]string)
+		want   string
+	}{
+		"a worker":            {func(f map[string]string) { f["ports.web"] = socketTable() }, "HB-NI-001"},
+		"an app on localhost": {func(f map[string]string) { f["ports.web"] = socketTable(-6060) }, "HB-NI-001"},
+		"a hostNetwork app":   {func(f map[string]string) { onHostNetwork(t, f, "web") }, "HB-NI-001"},
+		"a Job of the datastore": {func(f map[string]string) {
+			f["ports.web"] = socketTable()
+			f["view.json"] = strings.Replace(f["view.json"], `"name":"web","uid"`, `"ownerReferences":[{"kind":"Job","name":"setup","controller":true}],"name":"web","uid"`, 1)
+		}, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			files := isolationRelease(false)
+			files["open"] = "10.244.0.7 6379\n"
+			c.change(files)
+			res, _ := runIsolation(t, files)
+			if ids(res) != c.want || (res.Verdict == Fail) != (c.want != "") || (c.want == "") != strings.Contains(res.Summary, "the chart is the datastore") {
+				t.Errorf("%s %q: %s; want findings %q", res.Verdict, ids(res), res.Summary, c.want)
+			}
+		})
+	}
+}
+
 // A port that opens only in the control was closed by a policy only if one selects its pod for
 // ingress. Otherwise it is open to other namespaces, and judged so.
 func TestNetworkIsolationControlOpensAnUnselectedPod(t *testing.T) {

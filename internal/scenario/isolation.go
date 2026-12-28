@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+
+	"github.com/Git-Hospital/helmbulance/internal/kube"
 )
 
 // isolatedSocket is one listening port of one pod of the release, as network-isolation sees it
@@ -119,20 +121,18 @@ func imageIs(image string, names []string) bool {
 // A datastore port is reported once, as HB-NI-001, whether or not a Service exposes it.
 //
 // A datastore is bundled when it sits next to an app: some workload of the release, reachable or
-// not, is no part of a datastore (see partOfDatastore). A chart that is only the datastore
+// not, is no part of a datastore (see partOfDatastore), or app says so for one that was not seen
+// listening, such as a worker (see shipsApp). A chart that is only the datastore
 // (bitnami/postgresql, a Redis with its sentinels, postgresql-ha with pgpool) is installed for
 // clients elsewhere, so its Service ports reachable from another namespace are what it is for: one
 // note, not HB-NI-001. Its other ports are judged as any other, so one no Service exposes is still
 // HB-NI-002 (review of #186).
 //
-// It is decided from listening sockets only: an app that listens on nothing, such as a worker,
-// is not seen, and its bundled Redis is then a note.
-//
 // The evidence about policies holds only where they are enforced: call this only after the CNI
 // canary passed. hostNetwork pods list the node's sockets and are not subject to NetworkPolicy,
 // so the caller leaves them out.
-func isolationFindings(sockets []isolatedSocket) (findings []Finding, notes []string) {
-	bundled := false
+func isolationFindings(sockets []isolatedSocket, app bool) (findings []Finding, notes []string) {
+	bundled := app
 	for _, s := range sockets {
 		if !partOfDatastore(sockets, s) {
 			bundled = true
@@ -207,6 +207,15 @@ func isolationFindings(sockets []isolatedSocket) (findings []Finding, notes []st
 		})
 	}
 	return findings, notes
+}
+
+// shipsApp reports whether a pod of the release runs something other than a datastore, listening or
+// not: a worker beside a Redis, or an app on the node's network. A Job's pod does not count, since a
+// chart that is only a datastore runs its backups and setup in them.
+func shipsApp(view kube.NetworkView) bool {
+	return slices.ContainsFunc(slices.Concat(view.Pods, view.HostNetwork), func(p kube.NetPod) bool {
+		return !strings.HasPrefix(p.Workload, "Job/") && !slices.ContainsFunc(p.Images, datastoreImage)
+	})
 }
 
 // services names one Service or several.
