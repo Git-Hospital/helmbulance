@@ -28,7 +28,7 @@ For each case the table gives:
 | Check | What it catches | When |
 |---|---|---|
 | Every case against the table | A missed finding, also when another finding keeps the exit code at 1. A finding on the fixed twin. The right ID about the wrong object. A scenario that was skipped or added without the table knowing. | Every pull request, under Helm 3 and Helm 4 |
-| Coverage lock | A finding ID in `internal/` that no pair tells apart, unless the table lists it under `uncovered` with the reason. An entry that is still under `uncovered` once a pair covers it, so the list can only shrink. | Every pull request, in `go test` and in the fixtures jobs |
+| Coverage lock | A finding ID in `internal/` that no pair tells apart, unless the table lists it under `uncovered` with the reason. An entry that is still under `uncovered` once a pair covers it, so the list can only shrink. | Every pull request, in `go test` and in the `verdicts` jobs |
 | Repeat | A verdict that changes between runs of the same chart: every case runs three times and the runs must agree. | Every night on `main` |
 | Mutation report | Code that could be wrong with every unit test green (below). | Every pull request; report only |
 
@@ -36,13 +36,15 @@ The coverage lock is part of `go test ./tools/verdicts` and needs no cluster, so
 
 ## The scorecard
 
-Each fixtures job writes a scorecard to its job summary. One row per finding ID:
+CI splits the table into three shards per Helm version (`-shard 1/3`), and each `verdicts` job writes a scorecard of its shard to its job summary. The required checks `fixtures (Helm 4)` and `fixtures (Helm 3)` pass when every shard did. One row per finding ID:
 
 | Column | Meaning |
 |---|---|
 | Found where expected | Runs of defect cases that gave the finding, of those that should. Less than all is a missed finding (false negative). |
 | Absent in the fixed twin | Runs of the fixed twins that stayed free of it, of all their runs. Less than all is a false alarm (false positive). |
 | Seen elsewhere | Runs of any other case that gave the finding. Anything but 0 is a false alarm. |
+
+`0 of 0` means that the case is in another shard: a pair is often split over two.
 
 A second table lists every run with its exit code, its findings and how it differs from the table.
 
@@ -62,6 +64,7 @@ go build -o bin/helmbulance ./cmd/helmbulance
 scripts/fixtures.sh                                   # every case; a new cluster per run
 scripts/fixtures.sh -only scan-regenerates-secret,scan-keeps-secret   # the scan cases need no cluster
 scripts/fixtures.sh -cluster helmbulance-xxxx -repeat 3
+scripts/fixtures.sh -shard 2/3                        # what the second shard of CI runs
 go test ./tools/verdicts                              # the table and the coverage lock, no cluster
 scripts/mutation.sh                                   # the mutation report, under a minute
 ```

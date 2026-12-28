@@ -6,11 +6,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 )
 
 // TestMain lets the test binary stand in for helmbulance: with VERDICTS_FAKE set it acts as the
@@ -429,6 +432,162 @@ func TestRun(t *testing.T) {
 	}
 }
 
+// The shards of any count run every case once between them, in the table's order.
+func TestShardOf(t *testing.T) {
+	var cases []Case
+	for i := range 7 {
+		cases = append(cases, Case{Name: strconv.Itoa(i)})
+	}
+	for n := 1; n <= len(cases); n++ {
+		seen := map[string]int{}
+		for i := 1; i <= n; i++ {
+			part, err := shardOf(cases, fmt.Sprintf("%d/%d", i, n))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if max := (len(cases) + n - 1) / n; len(part) > max {
+				t.Errorf("shard %d/%d has %d cases, want at most %d", i, n, len(part), max)
+			}
+			for _, c := range part {
+				seen[c.Name]++
+			}
+		}
+		for _, c := range cases {
+			if seen[c.Name] != 1 {
+				t.Errorf("%d shards run case %s %d times, want once", n, c.Name, seen[c.Name])
+			}
+		}
+	}
+	for _, bad := range []string{"0/3", "4/3", "1", "1/", "/3", "a/3", "-1/3", "1/0", "8/8"} {
+		if part, err := shardOf(cases, bad); err == nil {
+			t.Errorf("shard %q ran %d cases, want an error", bad, len(part))
+		}
+	}
+}
+
+func TestRunShard(t *testing.T) {
+	code, out, dir := runFake(t, fakeTable, fakeSource, "-shard", "2/2")
+	if code != 0 || !strings.Contains(out, "ok    fixed") || strings.Contains(out, "defect") || strings.Contains(out, "stuck") {
+		t.Errorf("exit %d, want 0 with the second case alone:\n%s", code, out)
+	}
+	if md := read(t, filepath.Join(dir, "out", "scorecard.md")); !strings.Contains(md, "Shard 2/2 of the table") {
+		t.Errorf("scorecard.md does not name the shard:\n%s", md)
+	}
+	if code, out, _ := runFake(t, fakeTable, fakeSource, "-shard", "4/4"); code != 2 || !strings.Contains(out, "only 3 cases") {
+		t.Errorf("exit %d for a shard without cases, want 2:\n%s", code, out)
+	}
+}
+
+type ciStep struct {
+	If              string            `yaml:"if"`
+	Run             string            `yaml:"run"`
+	Env             map[string]string `yaml:"env"`
+	ContinueOnError any               `yaml:"continue-on-error"`
+}
+
+type ciJob struct {
+	If              string            `yaml:"if"`
+	Needs           any               `yaml:"needs"`
+	Env             map[string]string `yaml:"env"`
+	ContinueOnError any               `yaml:"continue-on-error"`
+	Strategy        struct {
+		Matrix struct {
+			Major   []int `yaml:"major"`
+			Shard   []int `yaml:"shard"`
+			Exclude any   `yaml:"exclude"`
+		} `yaml:"matrix"`
+	} `yaml:"strategy"`
+	Steps []ciStep `yaml:"steps"`
+}
+
+func ciJobs(t *testing.T) map[string]ciJob {
+	t.Helper()
+	data, err := os.ReadFile("../../.github/workflows/ci.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wf struct {
+		Jobs map[string]ciJob `yaml:"jobs"`
+	}
+	if err := yaml.Unmarshal(data, &wf); err != nil {
+		t.Fatal(err)
+	}
+	return wf.Jobs
+}
+
+// helmMajors are the Helm versions the ruleset on main requires a fixtures check for.
+var helmMajors = []int{4, 3}
+
+// CI must run every shard it splits the table into, under both Helm versions: one left out would
+// skip its cases with every check green.
+func TestWorkflowRunsEveryShard(t *testing.T) {
+	job := ciJobs(t)["verdicts"]
+	count, err := strconv.Atoi(job.Env["SHARDS"])
+	if err != nil || count < 1 {
+		t.Fatalf("SHARDS is %q in the verdicts job, want a count", job.Env["SHARDS"])
+	}
+	var want []int
+	for i := range count {
+		want = append(want, i+1)
+	}
+	matrix := job.Strategy.Matrix
+	if !slices.Equal(matrix.Shard, want) {
+		t.Errorf("the verdicts job runs shards %v of %d, want %v", matrix.Shard, count, want)
+	}
+	if !slices.Equal(matrix.Major, helmMajors) {
+		t.Errorf("the verdicts job runs Helm %v, want %v", matrix.Major, helmMajors)
+	}
+	if matrix.Exclude != nil || job.If != "" || job.ContinueOnError != nil {
+		t.Errorf("the verdicts job leaves shards out or forgives a failed one: exclude %v, if %q, continue-on-error %v",
+			matrix.Exclude, job.If, job.ContinueOnError)
+	}
+
+	runs := 0
+	for _, step := range job.Steps {
+		if !strings.Contains(step.Run, "scripts/fixtures.sh") {
+			continue
+		}
+		runs++
+		if step.Env["SHARD"] != "${{ matrix.shard }}" || !strings.Contains(step.Run, `-shard "$SHARD/$SHARDS"`) {
+			t.Errorf("the table step does not run the shard of its job: SHARD %q, run %q", step.Env["SHARD"], step.Run)
+		}
+		if step.If != "" || step.ContinueOnError != nil || strings.Contains(step.Run, "||") {
+			t.Errorf("the table step can be skipped or forgiven: if %q, continue-on-error %v, run %q", step.If, step.ContinueOnError, step.Run)
+		}
+	}
+	if runs != 1 {
+		t.Errorf("%d steps of the verdicts job run the table, want 1", runs)
+	}
+}
+
+// The required checks run no case themselves. They must turn red unless every shard passed, also
+// when shards were skipped or cancelled: a required check that is skipped does not block a merge.
+func TestWorkflowGateNeedsEveryShard(t *testing.T) {
+	gate := ciJobs(t)["fixtures"]
+	if gate.If != "always()" || gate.Needs != "verdicts" || gate.ContinueOnError != nil {
+		t.Errorf("fixtures has if %q, needs %v, continue-on-error %v, want always() after verdicts",
+			gate.If, gate.Needs, gate.ContinueOnError)
+	}
+	if m := gate.Strategy.Matrix; !slices.Equal(m.Major, helmMajors) || m.Exclude != nil {
+		t.Errorf("fixtures reports Helm %v without %v, want %v", m.Major, m.Exclude, helmMajors)
+	}
+	if len(gate.Steps) != 1 {
+		t.Fatalf("fixtures has %d steps, want the check alone", len(gate.Steps))
+	}
+	step := gate.Steps[0]
+	if step.If != "" || step.ContinueOnError != nil || step.Env["RESULT"] != "${{ needs.verdicts.result }}" {
+		t.Errorf("the check has if %q, continue-on-error %v, RESULT %q", step.If, step.ContinueOnError, step.Env["RESULT"])
+	}
+	// The step's script itself, with each result GitHub can give a job.
+	for result, pass := range map[string]bool{"success": true, "failure": false, "cancelled": false, "skipped": false, "": false} {
+		cmd := exec.Command("bash", "-e", "-c", step.Run)
+		cmd.Env = append(os.Environ(), "RESULT="+result)
+		if err := cmd.Run(); (err == nil) != pass {
+			t.Errorf("result %q: %v, want pass %v", result, err, pass)
+		}
+	}
+}
+
 func TestRunFails(t *testing.T) {
 	onlyPair := strings.Split(fakeTable, "  - name: stuck")[0]
 	tests := []struct {
@@ -463,6 +622,11 @@ func TestRunFails(t *testing.T) {
 		{
 			"finding ID without a pair",
 			onlyPair, fakeSource + "\nconst next = \"HB-T-002\"\n", nil,
+			1, "FAIL  coverage: HB-T-002 has no defect case with a fixed twin",
+		},
+		{
+			"finding ID without a pair, in one shard",
+			onlyPair, fakeSource + "\nconst next = \"HB-T-002\"\n", []string{"-shard", "1/2"},
 			1, "FAIL  coverage: HB-T-002 has no defect case with a fixed twin",
 		},
 		{"unknown case", onlyPair, fakeSource, []string{"-only", "nope"}, 2, "not every name is a case"},
