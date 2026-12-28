@@ -150,6 +150,7 @@ type FindingScore struct {
 type Scorecard struct {
 	Helm     string         `json:"helm"`
 	K8s      string         `json:"k8s"`
+	Shard    string         `json:"shard,omitempty"` // the part of the table that ran, as i/n
 	Repeat   int            `json:"repeat"`
 	Runs     []Run          `json:"runs"`
 	Findings []FindingScore `json:"findings"`
@@ -245,6 +246,9 @@ func (s Scorecard) Markdown(t Truth) string {
 		fmt.Fprintf(&b, " (every case %d times)", s.Repeat)
 	}
 	fmt.Fprintf(&b, ". %s, Kubernetes %s for the matrix cases.\n\n", s.Helm, s.K8s)
+	if s.Shard != "" {
+		fmt.Fprintf(&b, "Shard %s of the table; the other cases are in the other shards.\n\n", s.Shard)
+	}
 	if len(s.Unstable) > 0 {
 		fmt.Fprintf(&b, "**Unstable:** the runs of %s did not agree with each other.\n\n", strings.Join(s.Unstable, ", "))
 	}

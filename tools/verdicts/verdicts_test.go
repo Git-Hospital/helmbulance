@@ -429,6 +429,52 @@ func TestRun(t *testing.T) {
 	}
 }
 
+// The shards of any count run every case once between them, in the table's order.
+func TestShardOf(t *testing.T) {
+	var cases []Case
+	for i := range 7 {
+		cases = append(cases, Case{Name: strconv.Itoa(i)})
+	}
+	for n := 1; n <= len(cases); n++ {
+		seen := map[string]int{}
+		for i := 1; i <= n; i++ {
+			part, err := shardOf(cases, fmt.Sprintf("%d/%d", i, n))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if max := (len(cases) + n - 1) / n; len(part) > max {
+				t.Errorf("shard %d/%d has %d cases, want at most %d", i, n, len(part), max)
+			}
+			for _, c := range part {
+				seen[c.Name]++
+			}
+		}
+		for _, c := range cases {
+			if seen[c.Name] != 1 {
+				t.Errorf("%d shards run case %s %d times, want once", n, c.Name, seen[c.Name])
+			}
+		}
+	}
+	for _, bad := range []string{"0/3", "4/3", "1", "1/", "/3", "a/3", "-1/3", "1/0", "8/8"} {
+		if part, err := shardOf(cases, bad); err == nil {
+			t.Errorf("shard %q ran %d cases, want an error", bad, len(part))
+		}
+	}
+}
+
+func TestRunShard(t *testing.T) {
+	code, out, dir := runFake(t, fakeTable, fakeSource, "-shard", "2/2")
+	if code != 0 || !strings.Contains(out, "ok    fixed") || strings.Contains(out, "defect") || strings.Contains(out, "stuck") {
+		t.Errorf("exit %d, want 0 with the second case alone:\n%s", code, out)
+	}
+	if md := read(t, filepath.Join(dir, "out", "scorecard.md")); !strings.Contains(md, "Shard 2/2 of the table") {
+		t.Errorf("scorecard.md does not name the shard:\n%s", md)
+	}
+	if code, out, _ := runFake(t, fakeTable, fakeSource, "-shard", "4/4"); code != 2 || !strings.Contains(out, "only 3 cases") {
+		t.Errorf("exit %d for a shard without cases, want 2:\n%s", code, out)
+	}
+}
+
 func TestRunFails(t *testing.T) {
 	onlyPair := strings.Split(fakeTable, "  - name: stuck")[0]
 	tests := []struct {

@@ -3,7 +3,7 @@
 // on which a run cannot finish. It runs every case with a built helmbulance, compares the exit
 // code, the verdict of every scenario and the findings with the table, and writes a scorecard.
 //
-//	go run ./tools/verdicts [-cluster helmbulance-xxxx] [-only name,name] [-repeat 3]
+//	go run ./tools/verdicts [-cluster helmbulance-xxxx] [-only name,name] [-shard 1/3] [-repeat 3]
 //
 // It exits 1 when a run differs from the table, when two runs of a case disagree, or when the
 // table does not cover a finding ID the source can emit. docs/verdict-quality.md has the details.
@@ -22,6 +22,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -40,6 +41,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	cluster := fs.String("cluster", "", "reuse this sandbox cluster for the test cases")
 	k8s := fs.String("k8s", "1.37", "Kubernetes version for the matrix cases")
 	only := fs.String("only", "", "run only these cases, comma-separated")
+	shard := fs.String("shard", "", "run only this part of the cases, as i/n: every n-th case, from the i-th")
 	repeat := fs.Int("repeat", 1, "run every case this many times; the runs must agree")
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -61,6 +63,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 		cases = slices.DeleteFunc(slices.Clone(cases), func(c Case) bool { return !slices.Contains(names, c.Name) })
 		if len(cases) != len(names) {
 			fmt.Fprintf(stderr, "-only %s: not every name is a case in %s\n", *only, *truthPath)
+			return 2
+		}
+	}
+	if *shard != "" {
+		if cases, err = shardOf(cases, *shard); err != nil {
+			fmt.Fprintln(stderr, err)
 			return 2
 		}
 	}
@@ -86,7 +94,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 	r := Runner{Bin: *bin, Out: *out, Cluster: *cluster, K8s: *k8s, Key: hex.EncodeToString(key)}
 
-	card := Scorecard{Helm: helmVersion(), K8s: *k8s, Repeat: *repeat, Coverage: truth.Coverage(sourceIDs)}
+	card := Scorecard{Helm: helmVersion(), K8s: *k8s, Shard: *shard, Repeat: *repeat, Coverage: truth.Coverage(sourceIDs)}
 	for _, c := range cases {
 		for attempt := 1; attempt <= *repeat; attempt++ {
 			res := r.Run(context.Background(), c, attempt)
@@ -132,6 +140,26 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	return 0
+}
+
+// shardOf returns the cases of shard "i/n": every n-th case, from the i-th. Neighbours in the table
+// take about as long as each other, so this spreads the slow scenarios over the shards. A shard with
+// no case is an error: it would pass without having run anything.
+func shardOf(cases []Case, shard string) ([]Case, error) {
+	index, count, ok := strings.Cut(shard, "/")
+	i, errI := strconv.Atoi(index)
+	n, errN := strconv.Atoi(count)
+	if !ok || errI != nil || errN != nil || i < 1 || i > n {
+		return nil, fmt.Errorf("-shard %s: want i/n with i from 1 to n, such as 1/3", shard)
+	}
+	var out []Case
+	for at := i - 1; at < len(cases); at += n {
+		out = append(out, cases[at])
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("-shard %s: there are only %d cases", shard, len(cases))
+	}
+	return out, nil
 }
 
 // Runner runs cases with one helmbulance binary.
