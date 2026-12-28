@@ -190,14 +190,15 @@ A run's deadline (`--run-timeout`), Ctrl-C or a SIGTERM to helmbulance (`kill`, 
 
 **`network-isolation`** (v0.1.x, opt-in: it runs only with `--scenario network-isolation` until its fixture pair is in, #182).
 - **Canary:** first, in a namespace of its own, a deny-all policy must cut a client off from a server it reached. When it does not, the CNI enforces nothing and the scenario is `INCONCLUSIVE`.
-- **Treatment:** the release with its NetworkPolicies, once its pods have settled: every listening port is tried from a pod in another namespace. **Control:** the ports that stayed closed, tried again with the NetworkPolicies deleted. One that opens then was closed by a policy; one that stays closed is named in the summary and not credited to them. No values key is needed. The control runs last, so the policies are not put back.
-- **`INCONCLUSIVE`:** a pod whose ports could not be read or that is not ready, unless another port already gave a finding, and a release where nothing opened even without the policies.
+- **Treatment:** the release with its NetworkPolicies, once its pods have settled: every listening port is tried from a pod in another namespace. **Control:** the ports that stayed closed, tried again with the NetworkPolicies deleted. One that opens then was closed by a policy when one selects its pod for ingress; when none does, it is as reachable as one that opened at once. One that stays closed is named in the summary and not credited to them. No values key is needed. The control runs last, so the policies are not put back.
+- **`INCONCLUSIVE`:** a pod whose ports could not be read or that is not ready, unless another port already gave a finding; a release where nothing opened even without the policies; and a port that stayed closed without a policy to close it, when it would be a finding if open.
 - **Port discovery:** read `/proc/net/tcp{,6}` from an ephemeral container in each pod's network namespace. `containerPort` is informational only, and the ports that matter are often not declared.
-- **Output:** an access matrix (source namespace × destination port). A finding is raised only for listeners that no Service exposes and for ports of bundled datastores reachable from foreign namespaces. A reachable Service port on its own is not a defect.
+- **Output:** how many of the listening ports another namespace reaches, and how many the policies close. A finding is raised only for listeners that no Service exposes and for ports of bundled datastores reachable from foreign namespaces. A reachable Service port on its own is not a defect.
   - `HB-NI-001` (high): a datastore port (a known database or broker image on its usual port) reachable from another namespace, when the datastore is **bundled**: some workload of the release is no part of a datastore. A workload is part of one when it listens on a datastore port, or one of its images runs a datastore or a pool or proxy in front of one (pgpool, pgbouncer, proxysql, maxscale).
   - A chart that is only a datastore is installed for clients elsewhere: its Service ports reachable from other namespaces are one note, not a finding.
   - `HB-NI-002` (medium): a port that no Service exposes, reachable from another namespace, in any chart.
-  - Bundling is judged from listening sockets, so an app that listens on nothing (a worker) is not seen. hostNetwork pods are left out: they list the node's sockets, and NetworkPolicy does not apply to them.
+  - An app that is not seen listening, such as a worker, makes the datastore bundled too: any pod counts whose images run no datastore, except a Job's, since a datastore chart runs its setup and backups in Jobs.
+  - hostNetwork pods are not probed, only named in the summary: they list the node's sockets, and NetworkPolicy does not apply to them.
 
 **`secret-rotation`** (v0.2).
 - Change one value that flows into a Secret, then upgrade.
@@ -228,7 +229,7 @@ A run's deadline (`--run-timeout`), Ctrl-C or a SIGTERM to helmbulance (`kill`, 
 | Health | Ready conditions, restart counts and termination reasons, compared with the control | Start-up crash loops that also happen in the control | A dead process stays "Ready" when there is no liveness probe | Compare deltas, not absolute counts; settle window |
 | Credential errors | Log patterns per known component, within a time window | Errors caused by Helmbulance's own probes | Apps that do not log auth failures; logs lost on restart | Evidence only, never a verdict on its own; probe pod IPs excluded; `--previous` logs read |
 | Rollout coverage | Pods that read a changed Secret got new UIDs | Apps that hot-reload mounted Secrets | A restart that does not fix the mismatch (database keeps the old password) | Always combined with health and credentials |
-| Reachability | Probe pod connects from the release namespace and from a foreign namespace | Policy enforcement is asynchronous right after install | Undeclared ports | CNI canary, bounded retries, port discovery |
+| Reachability | Probe pod connects from a foreign namespace | Policy enforcement is asynchronous right after install | Undeclared ports | CNI canary, bounded retries, port discovery |
 
 Every finding ID has a fixture pair, a small chart with the defect and a fixed twin (`testdata/charts/`), or is listed under `uncovered` in `testdata/verdicts.yaml` with the reason; `go test ./tools/verdicts` fails otherwise ([verdict-quality.md](verdict-quality.md)). An oracle change is only accepted when the bad fixture still fails and the good one still passes. The fixtures already caught one bug in the tool itself: a fixture that wrote its key through `stringData` passed when it should have failed, because Kubernetes keeps a key that is removed from `stringData`.
 
