@@ -203,6 +203,24 @@ func TestNetworkIsolationPolicyThatAllows(t *testing.T) {
 	}
 }
 
+// A port that opens only in the control was closed by a policy only if one selects its pod for
+// ingress. Otherwise it is open to other namespaces, and judged so.
+func TestNetworkIsolationControlOpensAnUnselectedPod(t *testing.T) {
+	for name, c := range map[string]struct{ old, new, want string }{
+		"no policy selects redis": {`"matchLabels":{"app":"redis"}`, `"matchLabels":{"app":"other"}`, "HB-NI-001"},
+		"egress only":             {`"policyTypes":["Ingress"]`, `"policyTypes":["Egress"]`, "HB-NI-001 HB-NI-002"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			files := isolationRelease(true)
+			files["view.json"] = strings.ReplaceAll(files["view.json"], c.old, c.new)
+			res, _ := runIsolation(t, files)
+			if res.Verdict != Fail || ids(res) != c.want || !strings.Contains(res.Findings[0].Evidence[0], "no NetworkPolicy selects the pod") {
+				t.Errorf("%s %q: %s; want FAIL with %s", res.Verdict, ids(res), res.Summary, c.want)
+			}
+		})
+	}
+}
+
 // A port that stays closed without the policies is not credited to them.
 func TestNetworkIsolationControl(t *testing.T) {
 	files := isolationRelease(true)
