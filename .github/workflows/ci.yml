@@ -75,19 +75,23 @@ jobs:
           tar -xzf "$RUNNER_TEMP/zizmor.tar.gz" -C "$RUNNER_TEMP/zizmor"
           "$(find "$RUNNER_TEMP/zizmor" -type f -name zizmor | head -n 1)" --offline --format plain .github/workflows action.yml
 
-  fixtures:
-    # The job names stay the same when a Helm version is bumped, so required checks keep matching.
-    name: fixtures (Helm ${{ matrix.major }})
+  # The verdict table under each Helm version, split into shards that run at the same time: one job
+  # took 82 to 84 minutes for the whole table in December, against a limit of 90.
+  verdicts:
+    name: verdicts (Helm ${{ matrix.major }}, shard ${{ matrix.shard }})
     needs: test
     runs-on: ubuntu-24.04
-    # One pass takes about 59 minutes on main with the #60 pairs, and the rollback pairs add 12 to 19;
-    # the nightly run makes three.
-    timeout-minutes: ${{ github.event_name == 'schedule' && 300 || 90 }}
+    # With the timings of 28 December the longest shard takes about 31 minutes; the nightly run makes
+    # three passes.
+    timeout-minutes: ${{ github.event_name == 'schedule' && 150 || 50 }}
     permissions:
       contents: read
     strategy:
       fail-fast: false
       matrix:
+        major: [4, 3]
+        # 1 to SHARDS below; go test ./tools/verdicts checks that none is missing.
+        shard: [1, 2, 3]
         include:
           - major: 4
             helm: v4.3.0
@@ -96,6 +100,7 @@ jobs:
             helm: v3.22.0
             helm-sha256: 1e4ab49e429626cf6c6958d914248b78c9730803c2751b87627e171dc800e7bb
     env:
+      SHARDS: 3
       KIND_VERSION: v0.33.0
       KIND_SHA256: aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d
       KUBECTL_VERSION: v1.37.1
@@ -134,14 +139,15 @@ jobs:
 
       - run: go build -o bin/helmbulance ./cmd/helmbulance
 
-      # fixtures.sh runs every case of testdata/verdicts.yaml (test, scan and matrix) and compares
+      # fixtures.sh runs this shard's cases of testdata/verdicts.yaml (test, scan and matrix) and compares
       # the exit code, the verdict of every scenario and the findings with the table. It also fails
       # when a finding ID in the source has no pair in the table (docs/verdict-quality.md).
       - name: Verdict table
         env:
           OUT: ${{ runner.temp }}/verdicts
+          SHARD: ${{ matrix.shard }}
           REPEAT: ${{ github.event_name == 'schedule' && '3' || '1' }}
-        run: scripts/fixtures.sh -out "$OUT" -repeat "$REPEAT"
+        run: scripts/fixtures.sh -out "$OUT" -shard "$SHARD/$SHARDS" -repeat "$REPEAT"
 
       - name: Job summary
         if: always()
@@ -151,9 +157,30 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: verdicts-helm-${{ matrix.helm }}
+          name: verdicts-helm-${{ matrix.helm }}-shard-${{ matrix.shard }}
           path: ${{ runner.temp }}/verdicts
           retention-days: 7
+
+  # The checks the ruleset on main requires, under the names it knows. Each passes only when every
+  # shard of both Helm versions did. always(), since a job that is skipped counts as passed there:
+  # without it, a failed shard would leave the pull request ready to merge.
+  fixtures:
+    name: fixtures (Helm ${{ matrix.major }})
+    needs: verdicts
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    strategy:
+      matrix:
+        major: [4, 3]
+    steps:
+      - name: Every shard passed
+        env:
+          RESULT: ${{ needs.verdicts.result }}
+        run: |
+          echo "verdicts: $RESULT"
+          [ "$RESULT" = success ]
 
   # How many small changes to the code the unit tests notice, per package (docs/verdict-quality.md).
   # Report only: it has no threshold and is not a required check.

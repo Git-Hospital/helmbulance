@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 )
 
 // TestMain lets the test binary stand in for helmbulance: with VERDICTS_FAKE set it acts as the
@@ -472,6 +474,39 @@ func TestRunShard(t *testing.T) {
 	}
 	if code, out, _ := runFake(t, fakeTable, fakeSource, "-shard", "4/4"); code != 2 || !strings.Contains(out, "only 3 cases") {
 		t.Errorf("exit %d for a shard without cases, want 2:\n%s", code, out)
+	}
+}
+
+// CI must run every shard it splits the table into: one left out would skip its cases unnoticed.
+func TestWorkflowRunsEveryShard(t *testing.T) {
+	data, err := os.ReadFile("../../.github/workflows/ci.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wf struct {
+		Jobs map[string]struct {
+			Env      map[string]string `yaml:"env"`
+			Strategy struct {
+				Matrix struct {
+					Shard []int `yaml:"shard"`
+				} `yaml:"matrix"`
+			} `yaml:"strategy"`
+		} `yaml:"jobs"`
+	}
+	if err := yaml.Unmarshal(data, &wf); err != nil {
+		t.Fatal(err)
+	}
+	job := wf.Jobs["verdicts"]
+	count, err := strconv.Atoi(job.Env["SHARDS"])
+	if err != nil || count < 1 {
+		t.Fatalf("SHARDS is %q in the verdicts job, want a count", job.Env["SHARDS"])
+	}
+	var want []int
+	for i := range count {
+		want = append(want, i+1)
+	}
+	if !slices.Equal(job.Strategy.Matrix.Shard, want) {
+		t.Errorf("the verdicts job runs shards %v of %d, want %v", job.Strategy.Matrix.Shard, count, want)
 	}
 }
 
