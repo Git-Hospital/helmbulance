@@ -331,6 +331,42 @@ func TestPickOnce(t *testing.T) {
 	}
 }
 
+// An opt-in scenario runs when it is named and is left out of a run that names none (#182).
+func TestPickOptIn(t *testing.T) {
+	all, err := pick(nil)
+	if err != nil || len(all) != len(scenarios)-len(optIn) {
+		t.Errorf("pick(nil) = %d scenarios, %v; want %d", len(all), err, len(scenarios)-len(optIn))
+	}
+	for _, s := range all {
+		if optIn[s.Name()] {
+			t.Errorf("pick(nil) runs %s, which is opt-in", s.Name())
+		}
+	}
+	for name := range optIn {
+		if got, err := pick([]string{name}); err != nil || len(got) != 1 || got[0].Name() != name {
+			t.Errorf("pick(%s) = %v, %v", name, got, err)
+		}
+	}
+}
+
+// list-scenarios names every scenario and says which ones a plain run leaves out.
+func TestListScenarios(t *testing.T) {
+	var out strings.Builder
+	listScenarios(&out)
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	if len(lines) != len(scenarios) {
+		t.Fatalf("%d lines for %d scenarios:\n%s", len(lines), len(scenarios), out.String())
+	}
+	for i, s := range scenarios {
+		if !strings.HasPrefix(lines[i], s.Name()+" ") {
+			t.Errorf("line %d is %q, want %s", i, lines[i], s.Name())
+		}
+		if got := strings.HasSuffix(lines[i], " Runs only with --scenario "+s.Name()+"."); got != optIn[s.Name()] {
+			t.Errorf("%s says it is opt-in: %v, want %v", s.Name(), got, optIn[s.Name()])
+		}
+	}
+}
+
 func TestCheckRotations(t *testing.T) {
 	for _, ok := range []string{"*-webhook-tls/*", "hb-upgrade-ca/tls.crt", "*/ca.crt"} {
 		if err := checkRotations([]string{ok}); err != nil {

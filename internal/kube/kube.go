@@ -908,11 +908,14 @@ func smallPod() map[string]any {
 
 // hardenedPod is merged into the pod kubectl run makes. The pod lives in the chart's namespace,
 // so it carries no ServiceAccount token, meets Pod Security "restricted" (no root, no privilege
-// escalation, no capabilities, a read-only root filesystem) and sets its own resources.
+// escalation, no capabilities, a read-only root filesystem) and sets its own resources. Its shell is
+// PID 1 and ignores SIGTERM, so it gets 1 s to stop: the default 30 s held up every delete of its
+// namespace for nothing.
 func hardenedPod(container string) map[string]any {
 	return map[string]any{
 		"spec": map[string]any{
-			"automountServiceAccountToken": false,
+			"automountServiceAccountToken":  false,
+			"terminationGracePeriodSeconds": 1,
 			"securityContext": map[string]any{
 				"runAsNonRoot":   true,
 				"runAsUser":      65534,

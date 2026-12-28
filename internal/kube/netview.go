@@ -13,14 +13,16 @@ import (
 // pods it can probe, the pod address and port each Service sends traffic to, and the
 // NetworkPolicies there.
 type NetworkView struct {
-	Pods     []NetPod
-	Services []ServiceTarget
-	Policies []Policy
+	Pods []NetPod
+	// HostNetwork are the pods that use the node's network: their sockets are the node's and
+	// NetworkPolicy does not apply to them, so there is nothing to probe, only to name.
+	HostNetwork []NetPod
+	Services    []ServiceTarget
+	Policies    []Policy
 }
 
-// NetPod is a pod that listens in its own network namespace. hostNetwork pods are left out, since
-// their sockets are the node's and NetworkPolicy does not apply to them, and so are pods that have
-// finished, whose IP is given back and which never start an ephemeral container.
+// NetPod is a running pod with an IP. Pods that have finished are left out: their IP is given back,
+// and they never start an ephemeral container.
 type NetPod struct {
 	Name string
 	// Workload is the kind/name of what runs the pod: a Deployment for a pod of one of its
@@ -136,6 +138,14 @@ func (c *Client) ReadNetworkView(ctx context.Context, ns string) (NetworkView, e
 	return parseNetworkView(out)
 }
 
+// DeleteNetworkPolicies deletes every NetworkPolicy of ns: the control of network-isolation, which
+// shows that a closed port was closed by the policies and not by the pod itself.
+func (c *Client) DeleteNetworkPolicies(ctx context.Context, ns string) error {
+	_, err := c.Runner.Run(ctx, "kubectl", "--kubeconfig", c.Kubeconfig, "--namespace", ns,
+		"delete", "networkpolicies", "--all", "--wait=true", "--timeout=1m")
+	return err
+}
+
 type netItem struct {
 	Kind     string `json:"kind"`
 	Metadata struct {
@@ -188,7 +198,11 @@ func parseNetworkView(out []byte) (NetworkView, error) {
 	for _, item := range list.Items {
 		switch item.Kind {
 		case "Pod":
-			if p, ok := netPod(item); ok {
+			switch p, ok := netPod(item); {
+			case !ok:
+			case item.Spec.HostNetwork:
+				v.HostNetwork = append(v.HostNetwork, p)
+			default:
 				v.Pods = append(v.Pods, p)
 			}
 		case "EndpointSlice":
@@ -218,9 +232,10 @@ func parseNetworkView(out []byte) (NetworkView, error) {
 	return v, nil
 }
 
-// netPod turns a pod item into a NetPod, or reports false for one network-isolation cannot probe.
+// netPod turns a pod item into a NetPod, or reports false for one that has finished, is
+// going away or has no IP yet.
 func netPod(item netItem) (NetPod, bool) {
-	if item.Spec.HostNetwork || item.Metadata.DeletionTimestamp != nil ||
+	if item.Metadata.DeletionTimestamp != nil ||
 		item.Status.Phase == "Succeeded" || item.Status.Phase == "Failed" {
 		return NetPod{}, false
 	}

@@ -17,5 +17,6 @@ func TestMain(m *testing.M) {
 	crashReadGap = time.Millisecond
 	controlDuration, trafficLead, trafficTail = time.Millisecond, time.Millisecond, time.Millisecond
 	kube.OutsideRecheck = time.Millisecond
+	kube.ReachInterval, kube.CanaryInterval = time.Millisecond, time.Millisecond
 	os.Exit(m.Run())
 }

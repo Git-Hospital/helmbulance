@@ -11,12 +11,12 @@ import (
 	"time"
 )
 
-// Variables, not constants, so tests can shorten them.
+// Variables, not constants, so tests can shorten them; the scenario's tests set ReachInterval.
 var (
 	// reachTries bounds how often Reachable probes an address that stays closed: a listener can be
 	// busy for a moment, and an answer of "closed" is the one a finding rests on.
 	reachTries    = 3
-	reachInterval = 2 * time.Second
+	ReachInterval = 2 * time.Second
 )
 
 // Reachable reports which of targets a pod in a foreign namespace can open a TCP connection to:
@@ -65,7 +65,7 @@ func (c *Client) Reachable(ctx context.Context, image string, targets []netip.Ad
 			select {
 			case <-ctx.Done():
 				return nil, ctx.Err()
-			case <-time.After(reachInterval):
+			case <-time.After(ReachInterval):
 			}
 		}
 		// The shell prints one line per target, so kubectl exits 0 either way and an error is kubectl's own.

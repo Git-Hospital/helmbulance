@@ -12,7 +12,7 @@ type Scenario interface {
 }
 ```
 
-It is in `internal/scenario/scenario.go`, with `Env` (the runner, the helm and kube clients, the chart, the values and the flags), `Result` and `Finding`. A scenario is registered by adding it to `var scenarios` in `cmd/helmbulance/main.go`. The order there is the order `test` runs them in.
+It is in `internal/scenario/scenario.go`, with `Env` (the runner, the helm and kube clients, the chart, the values and the flags), `Result` and `Finding`. A scenario is registered by adding it to `var scenarios` in `cmd/helmbulance/main.go`. The order there is the order `test` runs them in. A scenario whose fixture pair is not in yet also goes in `optIn`, next to it, and then runs only when `--scenario` names it.
 
 ## The rules
 

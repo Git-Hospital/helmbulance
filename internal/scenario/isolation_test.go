@@ -47,7 +47,7 @@ func TestIsolationFindings(t *testing.T) {
 		// An app that happens to listen on 6379 is no Redis: an unexposed port, HB-NI-002.
 		{Pod: "tool", Images: []string{"example/tool"}, Port: 6379, Reachable: true},
 	}
-	got, notes := isolationFindings(sockets)
+	got, notes := isolationFindings(sockets, false)
 	if len(notes) != 0 {
 		t.Errorf("notes %q, want none: the Redis sits next to an app", notes)
 	}
@@ -79,7 +79,7 @@ func TestIsolationFindingsUnexposedDatastore(t *testing.T) {
 	got, _ := isolationFindings([]isolatedSocket{
 		{Pod: "mongo-0", Images: []string{"mongo:8"}, Port: 27017, Reachable: true},
 		{Pod: "web", Images: []string{"example/app"}, Port: 8080, Services: []string{"web"}, Reachable: true},
-	})
+	}, false)
 	if len(got) != 1 || got[0].ID != "HB-NI-001" || !strings.Contains(got[0].Evidence[0], "MongoDB, reachable from another namespace; no Service exposes it;") {
 		t.Errorf("findings %v, want one HB-NI-001 that says no Service exposes it", got)
 	}
@@ -91,7 +91,7 @@ func TestIsolationFindingsNone(t *testing.T) {
 		"all blocked":        {{Pod: "db-0", Images: []string{"postgres"}, Port: 5432}, {Pod: "web", Port: 9090}},
 		"only Service ports": {{Pod: "web", Images: []string{"nginx"}, Port: 80, Services: []string{"web"}, Reachable: true}},
 	} {
-		if got, _ := isolationFindings(sockets); len(got) != 0 {
+		if got, _ := isolationFindings(sockets, false); len(got) != 0 {
 			t.Errorf("%s: findings %v, want none", name, got)
 		}
 	}
@@ -108,7 +108,7 @@ func TestIsolationFindingsDatastoreChart(t *testing.T) {
 		{Pod: "pg-read-0", Workload: "StatefulSet/pg-read", Images: pg, Port: 5432, Services: []string{"pg-read"}, Reachable: true},
 		{Pod: "pg-read-0", Workload: "StatefulSet/pg-read", Images: pg, Port: 8008, Reachable: true},
 	}
-	got, notes := isolationFindings(sockets)
+	got, notes := isolationFindings(sockets, false)
 	if len(got) != 1 || got[0].ID != "HB-NI-002" || !strings.Contains(got[0].Evidence[0], "port 8008") {
 		t.Errorf("findings %v, want only HB-NI-002 for port 8008", got)
 	}
@@ -125,7 +125,7 @@ func TestIsolationFindingsDatastoreChartUnexposedPort(t *testing.T) {
 	got, notes := isolationFindings([]isolatedSocket{
 		{Pod: "cass-0", Workload: "StatefulSet/cass", Images: []string{"cassandra:5"}, Port: 9042, Services: []string{"cass"}, Reachable: true},
 		{Pod: "cass-0", Workload: "StatefulSet/cass", Images: []string{"cassandra:5"}, Port: 7000, Reachable: true},
-	})
+	}, false)
 	if len(got) != 1 || got[0].ID != "HB-NI-002" || !strings.Contains(got[0].Evidence[0], "port 7000") {
 		t.Errorf("findings %v, want HB-NI-002 for the unexposed port 7000", got)
 	}
@@ -140,7 +140,7 @@ func TestIsolationFindingsBundledByAnUnreachableApp(t *testing.T) {
 	got, notes := isolationFindings([]isolatedSocket{
 		{Pod: "web", Workload: "Deployment/web", Images: []string{"example/app"}, Port: 8080, Policies: []string{"web"}},
 		{Pod: "redis-0", Workload: "StatefulSet/redis", Images: []string{"redis:7"}, Port: 6379, Services: []string{"redis", "redis-headless"}, Reachable: true},
-	})
+	}, false)
 	if len(got) != 1 || got[0].ID != "HB-NI-001" || len(notes) != 0 {
 		t.Fatalf("findings %v, notes %q; want HB-NI-001 and no note", got, notes)
 	}
@@ -167,7 +167,7 @@ func TestIsolationFindingsDatastoreCompanions(t *testing.T) {
 			{Pod: "exp-1", Workload: "Deployment/kafka-exporter", Images: []string{"bitnami/kafka-exporter:1.9"}, Port: 9308, Services: []string{"kafka-metrics"}, Reachable: true},
 		},
 	} {
-		if got, notes := isolationFindings(sockets); len(got) != 0 || len(notes) != 1 {
+		if got, notes := isolationFindings(sockets, false); len(got) != 0 || len(notes) != 1 {
 			t.Errorf("%s: findings %v, notes %q; want no finding and one note", name, got, notes)
 		}
 	}
@@ -179,12 +179,12 @@ func TestIsolationFindingsFixNamesTheAllowingPolicy(t *testing.T) {
 		{Pod: "web", Workload: "Deployment/web", Images: []string{"example/app"}, Port: 8080, Services: []string{"web"}},
 		{Pod: "db-0", Workload: "StatefulSet/db", Images: []string{"postgres:17"}, Port: 5432, Services: []string{"db"}, Reachable: true},
 	}
-	got, _ := isolationFindings(sockets)
+	got, _ := isolationFindings(sockets, false)
 	if len(got) != 1 || !strings.HasPrefix(got[0].Fix, "Ship a NetworkPolicy") {
 		t.Fatalf("no policy: findings %v, want a fix that ships one", got)
 	}
 	sockets[1].Policies = []string{"db"}
-	got, _ = isolationFindings(sockets)
+	got, _ = isolationFindings(sockets, false)
 	if len(got) != 1 || !strings.HasPrefix(got[0].Fix, "Narrow the NetworkPolicies") {
 		t.Errorf("an allowing policy: findings %v, want a fix that narrows it", got)
 	}
