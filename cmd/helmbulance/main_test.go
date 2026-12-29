@@ -23,16 +23,20 @@ import (
 )
 
 // stderrOf runs f and returns what it wrote to os.Stderr.
-func stderrOf(t *testing.T, f func()) string {
+func stderrOf(t *testing.T, f func()) string { return outputOf(t, &os.Stderr, f) }
+
+func stdoutOf(t *testing.T, f func()) string { return outputOf(t, &os.Stdout, f) }
+
+func outputOf(t *testing.T, file **os.File, f func()) string {
 	t.Helper()
 	r, w, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)
 	}
-	old := os.Stderr
-	os.Stderr = w
+	old := *file
+	*file = w
 	f()
-	os.Stderr = old
+	*file = old
 	w.Close()
 	out, _ := io.ReadAll(r)
 	return string(out)
@@ -661,7 +665,7 @@ func TestRunEachStopsStartingAfterAnInterrupt(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	var ran []string
 	names := []string{"a", "b", "c"}
-	got := runEach(ctx, names, func(i int) scenario.Result {
+	got := runEach(ctx, execx.NewSandboxRunner(), names, func(i int) scenario.Result {
 		ran = append(ran, names[i])
 		if names[i] == "a" {
 			cancel() // the interrupt arrives while a runs
@@ -968,7 +972,7 @@ func TestRunTimeoutEndsTheRunAndSaysSo(t *testing.T) {
 	ctx, cancel := withRunTimeout(t.Context(), 50*time.Millisecond)
 	defer cancel()
 	names := []string{"a", "b"}
-	got := runEach(ctx, names, func(i int) scenario.Result {
+	got := runEach(ctx, execx.NewSandboxRunner(), names, func(i int) scenario.Result {
 		<-ctx.Done() // a scenario that would outlast the limit
 		return scenario.Result{Scenario: names[i], Verdict: scenario.Inconclusive, Summary: "cut short"}
 	}, nil)
@@ -992,11 +996,56 @@ func TestRunTimeoutEndsTheRunAndSaysSo(t *testing.T) {
 func TestRunEachReportsProgress(t *testing.T) {
 	var seen []int
 	names := []string{"a", "b", "c"}
-	runEach(t.Context(), names, func(i int) scenario.Result {
+	runEach(t.Context(), execx.NewSandboxRunner(), names, func(i int) scenario.Result {
 		return scenario.Result{Scenario: names[i], Verdict: scenario.Pass}
 	}, func(done []scenario.Result) { seen = append(seen, len(done)) })
 	if !reflect.DeepEqual(seen, []int{0, 1, 2}) {
 		t.Errorf("progress after %v results, want [0 1 2]", seen)
+	}
+}
+
+// A summary names objects, and a chart can name one after a password. The report hides it, and so
+// does the line on the terminal, which a CI log keeps.
+func TestSummariesOnTheTerminalHideSecrets(t *testing.T) {
+	runner := execx.NewSandboxRunner()
+	runner.Secrets = []string{"guard-0701"}
+	names := []string{"a"}
+	out := stdoutOf(t, func() {
+		runEach(t.Context(), runner, names, func(int) scenario.Result {
+			return scenario.Result{Scenario: "a", Verdict: scenario.Fail, Summary: "Secret/s-guard-0701 changed"}
+		}, nil)
+	})
+	if want := "  FAIL: Secret/s-*** changed\n"; out != want {
+		t.Errorf("runEach printed %q, want %q", out, want)
+	}
+}
+
+// The same for scan, which names a Secret that uses lookup. This helm renders a new value every time.
+func TestScanOnTheTerminalHidesSecrets(t *testing.T) {
+	dir := t.TempDir()
+	chart := filepath.Join(dir, "c")
+	if err := os.MkdirAll(filepath.Join(chart, "templates"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, body := range map[string]string{
+		filepath.Join(chart, "Chart.yaml"):          "apiVersion: v2\nname: c\nversion: 0.1.0\n",
+		filepath.Join(chart, "templates", "s.yaml"): `{{ lookup "v1" "Secret" "ns" "s" }}`,
+		filepath.Join(dir, "helm"): `#!/bin/sh
+[ "$1" = template ] || exit 0
+echo x >> "$0.runs"
+printf -- '---\n# Source: c/templates/s.yaml\napiVersion: v1\nkind: Secret\nmetadata: {name: s-guard-0701}\nstringData: {key: value-%s}\n' "$(wc -l < "$0.runs" | tr -d ' ')"
+`,
+	} {
+		if err := os.WriteFile(name, []byte(body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	out := stdoutOf(t, func() {
+		scanCmd([]string{chart, "--set", "auth.password=guard-0701", "--report-dir", filepath.Join(dir, "out")})
+	})
+	if !strings.Contains(out, "s-***") || strings.Contains(out, "guard-0701") {
+		t.Errorf("want the Secret's name with the password hidden, scan printed:\n%s", out)
 	}
 }
 

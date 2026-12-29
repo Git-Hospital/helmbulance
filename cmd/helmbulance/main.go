@@ -241,7 +241,7 @@ func test(args []string) int {
 	for _, s := range selected {
 		names = append(names, s.Name())
 	}
-	rep.Results = runEach(ctx, names, func(i int) scenario.Result {
+	rep.Results = runEach(ctx, runner, names, func(i int) scenario.Result {
 		fmt.Printf("▶ %s\n", names[i])
 		return selected[i].Run(ctx, env)
 	}, func(done []scenario.Result) { writePartial(*rep, runner, started, names, done, nil, *out) })
@@ -868,14 +868,14 @@ func matrixCmd(args []string) int {
 			vs, names = append(vs, v), append(names, "k8s-"+v)
 		}
 	}
-	rep.Results = runEach(ctx, names, func(i int) scenario.Result {
+	rep.Results = runEach(ctx, runner, names, func(i int) scenario.Result {
 		fmt.Printf("▶ Kubernetes %s\n", vs[i])
 		return matrix.Run(ctx, vs[i], opts)
 	}, func(done []scenario.Result) { writePartial(*rep, runner, started, names, done, matrix.Attribute, *out) })
 	attributed := matrix.Attribute(rep.Results)
 	for i, res := range attributed {
 		if res.Verdict != rep.Results[i].Verdict {
-			fmt.Printf("%s is now %s: %s\n", res.Scenario, res.Verdict, oneLine(res.Summary))
+			fmt.Printf("%s is now %s: %s\n", res.Scenario, res.Verdict, screenLine(runner, res.Summary))
 		}
 	}
 	rep.Results = attributed
@@ -931,7 +931,7 @@ func scanCmd(args []string) int {
 	}
 	rep.Results = scan.Run(ctx, scan.Options{Runner: runner, Chart: chart, Values: helm.Values{Files: files, Sets: sets}, From: *from, FromVersion: *fromVersion})
 	for _, r := range rep.Results {
-		fmt.Printf("%-30s %s: %s\n", r.Scenario, r.Verdict, oneLine(r.Summary))
+		fmt.Printf("%-30s %s: %s\n", r.Scenario, r.Verdict, screenLine(runner, r.Summary))
 	}
 	rep.Duration = time.Since(started).Round(time.Second).String()
 	rep.Commands = runner.Transcript()
@@ -1059,11 +1059,17 @@ func withRunTimeout(ctx context.Context, d time.Duration) (context.Context, cont
 	return ctx, cancel
 }
 
+// screenLine is a summary as it goes to the terminal or a CI log: with the secrets hidden that the
+// report hides, since a summary can name an object after one, and on one line.
+func screenLine(runner *execx.Runner, summary string) string {
+	return oneLine(runner.Hide(summary))
+}
+
 // runEach runs step for each of names in order and prints its verdict. After an interrupt it starts
 // no more steps: each one left is INCONCLUSIVE, "not run", so the sandbox cluster is deleted
 // without waiting for the start and cleanup of scenarios that would only be cut short (#58).
 // after, when set, gets the results so far before the first step and after each one (#164).
-func runEach(ctx context.Context, names []string, step func(i int) scenario.Result, after func(done []scenario.Result)) []scenario.Result {
+func runEach(ctx context.Context, runner *execx.Runner, names []string, step func(i int) scenario.Result, after func(done []scenario.Result)) []scenario.Result {
 	results := make([]scenario.Result, 0, len(names))
 	if after != nil {
 		after(results)
@@ -1079,7 +1085,7 @@ func runEach(ctx context.Context, names []string, step func(i int) scenario.Resu
 			continue
 		}
 		res := step(i)
-		fmt.Printf("  %s: %s\n", res.Verdict, oneLine(res.Summary))
+		fmt.Printf("  %s: %s\n", res.Verdict, screenLine(runner, res.Summary))
 		results = append(results, res)
 		if after != nil && i < len(names)-1 {
 			after(results)
