@@ -380,6 +380,22 @@ func runFakeIn(t *testing.T, dir, table, source string, args ...string) (int, st
 
 const fakeSource = "package ids\n\nconst id = \"HB-T-001\"\n"
 
+// The first line is what a reader of the job summary sees: it must not count a run that differs.
+func TestMarkdownCountsRunsAsExpected(t *testing.T) {
+	s := Scorecard{Repeat: 2, Runs: []Run{{Case: "a"}, {Case: "b"}, {Case: "b", Differs: []string{"exit 0, want 1"}}}}
+	if md := s.Markdown(Truth{}); !strings.Contains(md, "\n2 of 3 runs as expected (every case 2 times).") {
+		t.Errorf("a run that differs, every case twice:\n%s", md)
+	}
+	s.Repeat = 1
+	md := s.Markdown(Truth{})
+	if !strings.Contains(md, "\n2 of 3 runs as expected.") {
+		t.Errorf("one run per case:\n%s", md)
+	}
+	if strings.Contains(md, "**Unstable:**") {
+		t.Errorf("calls cases unstable when none is:\n%s", md)
+	}
+}
+
 func TestRun(t *testing.T) {
 	code, out, dir := runFake(t, fakeTable, fakeSource, "-cluster", "c1", "-k8s", "1.30")
 	if code != 0 {
