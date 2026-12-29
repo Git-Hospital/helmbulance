@@ -93,14 +93,6 @@ func quoted(v string) []string {
 // non-strings, and they are not secrets.
 func SetValues(sets []string) []string {
 	var s secretSet
-	addAll := func(v string) {
-		s.add(v, minRedact)
-		s.addBase64(v)
-		for _, q := range quoted(v) {
-			s.add(q, minRedact)
-		}
-		s.addLines(v)
-	}
 	for _, set := range sets {
 		for _, a := range splitAssignments(set) {
 			_, v, ok := cutAssignment(a)
@@ -110,10 +102,10 @@ func SetValues(sets []string) []string {
 				v = a
 			}
 			s.add(v, minRedact)
-			addAll(unescape(v))
+			s.addAll(unescape(v))
 			if strings.HasPrefix(v, "{") && strings.HasSuffix(v, "}") {
 				for _, item := range splitAssignments(v[1 : len(v)-1]) {
-					addAll(unescape(item))
+					s.addAll(unescape(item))
 				}
 			}
 		}
@@ -128,12 +120,7 @@ func SetValues(sets []string) []string {
 func SecretValues(values []string) []string {
 	var s secretSet
 	for _, v := range values {
-		s.add(v, minRedact)
-		s.addBase64(v)
-		for _, q := range quoted(v) {
-			s.add(q, minRedact)
-		}
-		s.addLines(v)
+		s.addAll(v)
 	}
 	return s.values
 }
@@ -167,12 +154,20 @@ func (s *secretSet) add(v string, minLen int) {
 	s.values = append(s.values, v)
 }
 
-// addBase64 adds the base64 of a value that add took: a chart writes it into a Secret's data with
-// b64enc, and anyone can read it back.
-func (s *secretSet) addBase64(v string) {
-	if s.seen[v] {
-		s.add(base64.StdEncoding.EncodeToString([]byte(v)), minRedact)
+// addAll appends the forms a value takes in output: as written, quoted, in base64, which a chart's
+// b64enc makes and anyone can read back, and each line of a multi-line one. A value written with |
+// ends in a line break that charts trim, so the trimmed value counts as one too.
+func (s *secretSet) addAll(v string) {
+	for _, v := range []string{v, strings.TrimSpace(v)} {
+		s.add(v, minRedact)
+		if s.seen[v] {
+			s.add(base64.StdEncoding.EncodeToString([]byte(v)), minRedact)
+		}
+		for _, q := range quoted(v) {
+			s.add(q, minRedact)
+		}
 	}
+	s.addLines(v)
 }
 
 // addLines adds each line of a multi-line value, trimmed: toYaml and indent print each line with

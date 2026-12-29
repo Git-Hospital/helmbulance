@@ -1,6 +1,7 @@
 package execx
 
 import (
+	"encoding/base64"
 	"fmt"
 	"slices"
 	"strings"
@@ -72,6 +73,19 @@ func TestRedactHidesTheBase64OfAValue(t *testing.T) {
 	} {
 		if got := Redact(text, values); got != want {
 			t.Errorf("%s: Redact = %q, want %q", name, got, want)
+		}
+	}
+}
+
+// password: | in a values file ends in a line break, which charts trim before they use the value.
+func TestRedactHidesATrimmedValue(t *testing.T) {
+	for _, v := range []string{"Short-pw33\n", "line-1-aa\nline-2-bb\n"} {
+		trimmed := strings.TrimSpace(v)
+		text := "bad password " + trimmed + "! data: " + base64.StdEncoding.EncodeToString([]byte(trimmed))
+		for name, values := range map[string][]string{"SetValues": SetValues([]string{"pw=" + v}), "SecretValues": SecretValues([]string{v})} {
+			if got, want := Redact(text, values), "bad password ***! data: ***"; got != want {
+				t.Errorf("%s(%q): Redact = %q, want %q", name, v, got, want)
+			}
 		}
 	}
 }
