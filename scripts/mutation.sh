@@ -64,25 +64,30 @@ run_shard() {
     rel=${pkg#"$module"/}
     echo "$rel $tests" >> "$out/packages"
     [ "$tests" = 0 ] && continue
-    exclude=() mine=0
+    # gremlins also walks the packages below this one; they have a turn of their own.
+    exclude=(--exclude-files /) mine=0
+    # In a file and not a pipe, so that a failure stops the script.
+    deal "$n" "$dir" > "$out/deal"
     while read -r to file; do
       if [ "$to" = "$i" ]; then
         mine=$((mine + 1))
       else
         exclude+=(--exclude-files "^${file//./\\.}\$")
       fi
-    done < <(deal "$n" "$dir")
+    done < "$out/deal"
     [ "$mine" = 0 ] && continue
     echo "$rel: $mine files" >&2
     json="$out/${rel//\//_}.json"
     # -count=1: a cached test result would make that first run take no time at all.
     GOFLAGS="${GOFLAGS:-} -count=1" "$bin/gremlins" unleash --timeout-coefficient "$TIMEOUT_COEFFICIENT" \
-      ${exclude[@]+"${exclude[@]}"} --output "$json" "./$rel" > "${json%.json}.log" 2>&1 < /dev/null
+      "${exclude[@]}" --output "$json" "./$rel" > "${json%.json}.log" 2>&1 < /dev/null ||
+      { cat "${json%.json}.log" >&2; exit 1; }
     # gremlins writes no JSON when the files have nothing to change.
     if [ ! -s "$json" ]; then
       grep -q "No results to report" "${json%.json}.log" || { cat "${json%.json}.log" >&2; exit 1; }
     fi
   done < "$out/go-list"
+  rm -rf "$bin"
   touch "$out/done"
 }
 
