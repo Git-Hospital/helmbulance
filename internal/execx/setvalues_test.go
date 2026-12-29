@@ -62,6 +62,20 @@ func TestRedactQuotedForms(t *testing.T) {
 	}
 }
 
+// A chart's b64enc of a value is as good as the value. true and a short value stay readable.
+func TestRedactHidesTheBase64OfAValue(t *testing.T) {
+	text := "data: {pw: aHVudGVyMnNlY3JldA==, on: dHJ1ZQ==, n: YWJj}"
+	want := "data: {pw: ***, on: dHJ1ZQ==, n: YWJj}"
+	for name, values := range map[string][]string{
+		"SetValues":    SetValues([]string{"pw=hunter2secret,on=true,n=abc"}),
+		"SecretValues": SecretValues([]string{"hunter2secret", "true", "abc"}),
+	} {
+		if got := Redact(text, values); got != want {
+			t.Errorf("%s: Redact = %q, want %q", name, got, want)
+		}
+	}
+}
+
 func TestSetValuesSkipsBooleansAndShortValues(t *testing.T) {
 	if got := SetValues([]string{"a=true,b=NULL,c=False,d=abc"}); len(got) != 0 {
 		t.Errorf("SetValues = %q, want none", got)

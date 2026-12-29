@@ -244,7 +244,7 @@ Every finding ID has a fixture pair, a small chart with the defect and a fixed t
 - **Redaction:**
   - Secret `data` and `stringData`, and Helm release Secrets in full.
   - URL user info and query values.
-  - Every `--set` value of four or more characters, wherever it appears in captured output.
+  - Every `--set` value of four or more characters, and every value of a local `-f` file that its key names as a credential, wherever it appears in captured output, also quoted or in base64.
   - Logs and events are not collected yet, so there is nothing more to redact.
   - In a reproduce line, each `--set` value is a shell variable, such as `auth.password="${HB_SET_AUTH_PASSWORD:?…}"`, one per key (`a.b` and `a_b` get `HB_SET_A_B` and `HB_SET_A_B_2`): the line runs once the variable holds the value, and the shell stops with that message when it does not.
 - **Escaping:** text that comes from the cluster (names, events, logs) is escaped and length-limited before it reaches Markdown, a terminal or a pull request comment.

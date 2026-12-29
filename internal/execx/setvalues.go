@@ -1,6 +1,7 @@
 package execx
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"regexp"
 	"slices"
@@ -87,13 +88,14 @@ func quoted(v string) []string {
 }
 
 // SetValues returns the values of --set assignments as they may appear in a command's output:
-// as written, unescaped, each item of a {list}, the quoted forms of each and, for a multi-line
-// value, each line (addLines). true, false and null are left out: Helm turns them into
+// as written, unescaped, each item of a {list}, the quoted forms and the base64 of each and, for a
+// multi-line value, each line (addLines). true, false and null are left out: Helm turns them into
 // non-strings, and they are not secrets.
 func SetValues(sets []string) []string {
 	var s secretSet
 	addAll := func(v string) {
 		s.add(v, minRedact)
+		s.addBase64(v)
 		for _, q := range quoted(v) {
 			s.add(q, minRedact)
 		}
@@ -120,13 +122,14 @@ func SetValues(sets []string) []string {
 }
 
 // SecretValues returns values taken from elsewhere (a values file) as they may appear in a
-// command's output, like SetValues: as written and in their quoted forms, without values shorter
+// command's output, like SetValues: as written, quoted and in base64, without values shorter
 // than minRedact, true, false and null. A multi-line value, such as a PEM key, is also hidden line
 // by line (addLines).
 func SecretValues(values []string) []string {
 	var s secretSet
 	for _, v := range values {
 		s.add(v, minRedact)
+		s.addBase64(v)
 		for _, q := range quoted(v) {
 			s.add(q, minRedact)
 		}
@@ -162,6 +165,14 @@ func (s *secretSet) add(v string, minLen int) {
 	}
 	s.seen[v] = true
 	s.values = append(s.values, v)
+}
+
+// addBase64 adds the base64 of a value that add took: a chart writes it into a Secret's data with
+// b64enc, and anyone can read it back.
+func (s *secretSet) addBase64(v string) {
+	if s.seen[v] {
+		s.add(base64.StdEncoding.EncodeToString([]byte(v)), minRedact)
+	}
 }
 
 // addLines adds each line of a multi-line value, trimmed: toYaml and indent print each line with
