@@ -370,11 +370,11 @@ func refuseMissingTools(tools ...string) bool {
 }
 
 // setSecrets gives the runner the values to hide from reports: the --set values, and the secret
-// values of local -f files with the short lines of their multi-line ones.
+// values of local -f files, and the short lines of the multi-line ones.
 func setSecrets(runner *execx.Runner, sets, files []string) {
 	values := fileSecrets(files)
 	runner.Secrets = append(execx.SetValues(sets), execx.SecretValues(values)...)
-	runner.SecretLines = execx.SecretLines(values)
+	runner.SecretLines = execx.SecretLines(append(execx.SetValues(sets), values...))
 }
 
 // fileSecrets returns the values in local -f files that a key names as a credential or TLS
@@ -469,10 +469,10 @@ func secretScalars(n *yaml.Node, parent string, out []string, depth int, seen ma
 		entries := mappingEntries(n)
 		envSecret := false
 		for _, e := range entries {
-			// The first name is the one helm uses: a merge does not replace a key.
-			if e.key.Value == "name" {
-				envSecret = e.value.Kind == yaml.ScalarNode && envSecretName(e.value.Value)
-				break
+			// Any name counts: helm applies merge keys and repeated keys in the order of the file, so a
+			// later one can replace the item's own.
+			if e.key.Value == "name" && e.value.Kind == yaml.ScalarNode && envSecretName(e.value.Value) {
+				envSecret = true
 			}
 		}
 		for _, e := range entries {
@@ -640,9 +640,9 @@ func envSecretName(name string) bool {
 
 type entry struct{ key, value *yaml.Node }
 
-// mappingEntries returns the keys and values of a mapping as helm reads them: a key can be an alias
-// too, and a merge key (<<) adds the entries of one mapping or of a list of them. The mapping's own
-// entries come first. An entry that another one replaces is kept, so its value is hidden as well.
+// mappingEntries returns every key and value a mapping can get in helm: a key can be an alias too,
+// and a merge key (<<) adds the entries of one mapping or of a list of them. A key can be there more
+// than once. Which one helm keeps depends on their order in the file, so all of them count.
 func mappingEntries(n *yaml.Node) []entry {
 	var out []entry
 	seen := map[*yaml.Node]bool{}
