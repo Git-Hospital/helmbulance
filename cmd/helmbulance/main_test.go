@@ -805,17 +805,35 @@ func TestFileSecretsWalksAnAliasInAList(t *testing.T) {
 	}
 }
 
-// A merge key takes one mapping or a list of them, and helm merges both. Under passwords the keys
-// are user names either way.
-func TestFileSecretsMergeKeyWithAList(t *testing.T) {
-	for _, merge := range []string{"*b", "[*b]", "[{carol: x}, *b]", "[{alice: ListPw-6f6f}]"} {
+// helm resolves merge keys and aliases before a chart sees a value, so a credential has to be found
+// however the file puts it together, and in the form helm gives it.
+func TestFileSecretsReadsAMappingAsHelmDoes(t *testing.T) {
+	for _, c := range []struct{ name, yaml string }{
+		{"merge", "b: &b {alice: Pw-6f6f}\npasswords: {<<: *b}"},
+		{"merge of a list", "b: &b {alice: Pw-6f6f}\npasswords: {<<: [{carol: x}, *b]}"},
+		{"merge of a mapping in a list", "passwords: {<<: [{alice: Pw-6f6f}]}"},
+		{"merge in a merge", "b: &b {alice: Pw-6f6f}\nc: &c {<<: [*b]}\npasswords: {<<: [*c]}"},
+		{"merge of itself", "passwords: &a {alice: Pw-6f6f, <<: *a}"},
+		{"key is an alias", "k: &k password\ndb: {*k : Pw-6f6f}"},
+		{"env name from a merge", "n: &n {name: DB_PASSWORD}\nenv: [{<<: *n, value: Pw-6f6f}]"},
+		{"env value from a merge", "v: &v {value: Pw-6f6f}\nenv: [{name: DB_PASSWORD, <<: *v}]"},
+		{"binary", "password: !!binary UHctNmY2Zg=="},
+	} {
 		values := filepath.Join(t.TempDir(), "values.yaml")
-		if err := os.WriteFile(values, []byte("b: &b {alice: ListPw-6f6f}\npasswords:\n  <<: "+merge+"\n"), 0o600); err != nil {
+		if err := os.WriteFile(values, []byte(c.yaml+"\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if got := fileSecrets([]string{values}); !slices.Contains(got, "ListPw-6f6f") {
-			t.Errorf("<<: %s: fileSecrets = %q, want alice's password", merge, got)
+		if got := fileSecrets([]string{values}); !slices.Contains(got, "Pw-6f6f") {
+			t.Errorf("%s: fileSecrets = %q, want the credential", c.name, got)
 		}
+	}
+	// The item's own name wins over a merged one, so this value is LOG_LEVEL's.
+	values := filepath.Join(t.TempDir(), "values.yaml")
+	if err := os.WriteFile(values, []byte("env: [{<<: {name: DB_PASSWORD}, name: LOG_LEVEL, value: debug}]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := fileSecrets([]string{values}); len(got) != 0 {
+		t.Errorf("fileSecrets = %q, want LOG_LEVEL readable", got)
 	}
 }
 
