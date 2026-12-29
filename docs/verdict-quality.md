@@ -87,4 +87,4 @@ It is a report and not a gate: the job has no threshold and is not a required ch
 - **Evidence is checked for what it must contain, not for what it must not.** A defect case whose finding also lists an object that is fine still passes.
 - **Two cases cover incomplete runs** (an image that cannot be pulled, a chart that does not render). Other ways a run can fail to finish (an admission webhook that rejects, a cluster that does not start) have none.
 - **The matrix cases run on one Kubernetes version**, the `-k8s` flag, unless a case names its own under `k8s`.
-- **The mutation report only counts unit tests.** A package without any is listed as such. Today that includes `internal/scan` and `internal/matrix`: for the findings they produce, the table is the only check.
+- **The mutation report only counts unit tests.** A package without any is listed as such.
