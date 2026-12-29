@@ -805,6 +805,20 @@ func TestFileSecretsWalksAnAliasInAList(t *testing.T) {
 	}
 }
 
+// A merge key takes one mapping or a list of them, and helm merges both. Under passwords the keys
+// are user names either way.
+func TestFileSecretsMergeKeyWithAList(t *testing.T) {
+	for _, merge := range []string{"*b", "[*b]", "[{carol: x}, *b]", "[{alice: ListPw-6f6f}]"} {
+		values := filepath.Join(t.TempDir(), "values.yaml")
+		if err := os.WriteFile(values, []byte("b: &b {alice: ListPw-6f6f}\npasswords:\n  <<: "+merge+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if got := fileSecrets([]string{values}); !slices.Contains(got, "ListPw-6f6f") {
+			t.Errorf("<<: %s: fileSecrets = %q, want alice's password", merge, got)
+		}
+	}
+}
+
 // #170: a map under a plural credential key holds credentials by name, like the list form. Keys in
 // it that point at a Secret stay readable.
 func TestFileSecretsMapUnderACredentialKey(t *testing.T) {

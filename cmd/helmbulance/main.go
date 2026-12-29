@@ -476,7 +476,14 @@ func secretScalars(n *yaml.Node, parent string, out []string, depth int, seen ma
 			k, v := n.Content[i], resolveAlias(n.Content[i+1])
 			if k.Value == "<<" {
 				// A merge key puts the aliased mapping's keys into this one, under the same parent.
-				out = secretScalars(v, parent, out, depth+1, seen)
+				// The value can also be a list of mappings, which is not an item list like tokens: [{…}].
+				from := []*yaml.Node{v}
+				if v.Kind == yaml.SequenceNode {
+					from = v.Content
+				}
+				for _, m := range from {
+					out = secretScalars(resolveAlias(m), parent, out, depth+1, seen)
+				}
 				continue
 			}
 			secret := secretKey(k.Value) || tlsKey(parent, k.Value)
