@@ -66,7 +66,7 @@ scripts/fixtures.sh -only scan-regenerates-secret,scan-keeps-secret   # the scan
 scripts/fixtures.sh -cluster helmbulance-xxxx -repeat 3
 scripts/fixtures.sh -shard 2/3                        # what the second shard of CI runs
 go test ./tools/verdicts                              # the table and the coverage lock, no cluster
-scripts/mutation.sh                                   # the mutation report, under a minute
+scripts/mutation.sh                                   # the mutation report, most of an hour
 ```
 
 `-cluster` reuses a sandbox that an earlier `helmbulance test --keep-cluster` left behind; the matrix cases always make their own, on Kubernetes `$K8S_VERSION` (default 1.37). The scorecard, the logs and the reports land in the directory given with `-out`, or in a new temporary one.
@@ -74,6 +74,8 @@ scripts/mutation.sh                                   # the mutation report, und
 ## Mutation report
 
 `scripts/mutation.sh` changes the code in small ways, one at a time (a `<` into a `<=`, a `==` into a `!=`), and runs the unit tests of that package. A change that the tests notice is "killed", one they do not is "lived". The report lists, per package, how many were killed, lived, timed out, or sit in code no unit test runs.
+
+CI gives each of three jobs a third of the files of every package (`-shard 1/3`), and `mutation (report)` adds the results up (`-report 3`).
 
 It is a report and not a gate: the job has no threshold and is not a required check. Read it when you change an oracle: a mutant that lived in the lines you touched is a case your tests do not tell apart.
 
@@ -85,4 +87,4 @@ It is a report and not a gate: the job has no threshold and is not a required ch
 - **Evidence is checked for what it must contain, not for what it must not.** A defect case whose finding also lists an object that is fine still passes.
 - **Two cases cover incomplete runs** (an image that cannot be pulled, a chart that does not render). Other ways a run can fail to finish (an admission webhook that rejects, a cluster that does not start) have none.
 - **The matrix cases run on one Kubernetes version**, the `-k8s` flag, unless a case names its own under `k8s`.
-- **The mutation report only counts unit tests.** A package without any is listed as such. Today that includes `internal/scan` and `internal/matrix`: for the findings they produce, the table is the only check.
+- **The mutation report only counts unit tests.** A package without any is listed as such.
