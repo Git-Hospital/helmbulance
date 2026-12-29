@@ -443,6 +443,14 @@ func TestParseArgs(t *testing.T) {
 	}
 }
 
+func TestDefaultTimeout(t *testing.T) {
+	for name, run := range map[string]func([]string) int{"test": test, "matrix": matrixCmd} {
+		if out := stderrOf(t, func() { run([]string{"-h"}) }); !strings.Contains(out, "(default 10m0s)") {
+			t.Errorf("%s -h does not name a default timeout of ten minutes:\n%s", name, out)
+		}
+	}
+}
+
 // A values file passed with -f can hold the same secrets as --set, and helm quotes them back in
 // schema errors, a chart's fail message or a Kubernetes "Invalid value" (#58 reviews, N3). Values
 // under a key that names a credential or TLS material are redacted like --set values; the rest
@@ -783,6 +791,17 @@ func TestFileSecretsWalksAnAliasAgainUnderAnotherKey(t *testing.T) {
 	}
 	if got := fileSecrets([]string{values}); !slices.Contains(got, "TlsKey-8b8b") {
 		t.Errorf("fileSecrets = %q, want tls.key through the alias", got)
+	}
+}
+
+// An item of tokens can be an alias. Where the anchor is defined, value is no credential.
+func TestFileSecretsWalksAnAliasInAList(t *testing.T) {
+	values := filepath.Join(t.TempDir(), "values.yaml")
+	if err := os.WriteFile(values, []byte("ci: &ci {name: ci, value: Token-1a1a}\ntokens: [*ci]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := fileSecrets([]string{values}); !slices.Contains(got, "Token-1a1a") {
+		t.Errorf("fileSecrets = %q, want the value of the aliased item", got)
 	}
 }
 
