@@ -42,7 +42,7 @@ deal() {
 
 # run_shard <i> <n> <directory> writes the JSON results to <directory>/shard-<i>-of-<n>.
 run_shard() {
-  local i=$1 n=$2 out=$3/shard-$1-of-$2 bin try module pkg tests dir rel json file to exclude mine
+  local i=$1 n=$2 out=$3/shard-$1-of-$2 bin try module pkg name tests dir rel json file to exclude mine root
   rm -rf "$out"
   mkdir -p "$out"
   bin=$(mktemp -d)
@@ -59,8 +59,8 @@ run_shard() {
   go test -count=1 ./... > "$out/baseline.log" 2>&1 || { cat "$out/baseline.log" >&2; exit 1; }
 
   module=$(go list -m)
-  go list -f '{{.ImportPath}} {{len .TestGoFiles}} {{.Dir}}' ./... > "$out/go-list"
-  while read -r pkg tests dir; do
+  go list -f '{{.ImportPath}} {{.Name}} {{len .TestGoFiles}} {{.Dir}}' ./... > "$out/go-list"
+  while read -r pkg name tests dir; do
     rel=${pkg#"$module"/}
     echo "$rel $tests" >> "$out/packages"
     [ "$tests" = 0 ] && continue
@@ -78,9 +78,21 @@ run_shard() {
     [ "$mine" = 0 ] && continue
     echo "$rel: $mine files" >&2
     json="$out/${rel//\//_}.json"
+    # gremlins finds the package to test by its name in the path. For a main package it finds none,
+    # runs a "go test" that cannot work, and counts every mutant as killed. So those are tested in a
+    # copy, where the package has the name of its directory.
+    root=.
+    if [ "$name" = main ]; then
+      root=$bin/src
+      if [ ! -d "$root" ]; then
+        mkdir "$root"
+        tar -cf - --exclude ./.git . | tar -xf - -C "$root"
+      fi
+      sed -i.orig "s/^package main\$/package ${dir##*/}/" "$root/$rel"/*.go
+    fi
     # -count=1: a cached test result would make that first run take no time at all.
-    GOFLAGS="${GOFLAGS:-} -count=1" "$bin/gremlins" unleash --timeout-coefficient "$TIMEOUT_COEFFICIENT" \
-      "${exclude[@]}" --output "$json" "./$rel" > "${json%.json}.log" 2>&1 < /dev/null ||
+    (cd "$root" && GOFLAGS="${GOFLAGS:-} -count=1" "$bin/gremlins" unleash --timeout-coefficient "$TIMEOUT_COEFFICIENT" \
+      "${exclude[@]}" --output "$json" "./$rel" > "${json%.json}.log" 2>&1 < /dev/null) ||
       { cat "${json%.json}.log" >&2; exit 1; }
     # gremlins writes no JSON when the files have nothing to change.
     if [ ! -s "$json" ]; then
