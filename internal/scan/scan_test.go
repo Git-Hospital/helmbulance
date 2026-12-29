@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Git-Hospital/helmbulance/internal/execx"
+
 	"github.com/Git-Hospital/helmbulance/internal/scenario"
 )
 
@@ -71,7 +73,7 @@ func TestFirstUpgradeRestartChecksumForms(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			res := firstUpgradeRestart(Options{Chart: chart})
+			res := firstUpgradeRestart(Options{Runner: &execx.Runner{}, Chart: chart})
 			if res.Verdict != scenario.Fail || len(res.Findings) != 1 || res.Findings[0].ID != "HB-SCAN-002" {
 				t.Fatalf("result %s %q %+v, want one HB-SCAN-002", res.Verdict, res.Summary, res.Findings)
 			}

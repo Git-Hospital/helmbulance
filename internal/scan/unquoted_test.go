@@ -1,8 +1,13 @@
 package scan
 
 import (
+	"os"
+	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
+
+	"github.com/Git-Hospital/helmbulance/internal/execx"
 )
 
 // Only strings a user would write unquoted are tried, with keys --set-json can address.
@@ -41,5 +46,28 @@ func TestShapeDiff(t *testing.T) {
 	}
 	if gone, added := shapeDiff(shapes(env("value")), shapes(env("value"))); len(gone)+len(added) > 0 {
 		t.Errorf("same fields: gone %v, added %v", gone, added)
+	}
+}
+
+// The key in the reproduce line is the chart's text: whoever pastes the line must not run what a
+// chart put there.
+func TestUnquotedValuesQuotesTheKey(t *testing.T) {
+	bin := filepath.Join(t.TempDir(), "helm")
+	script := `#!/bin/sh
+case "$*" in
+show*) echo '"x$(touch pwned)": "1"' ;;
+*--set-json*) printf 'kind: ConfigMap\nmetadata: {name: a}\ndata: {}\n' ;;
+*) printf 'kind: ConfigMap\nmetadata: {name: a}\ndata: {v: "1"}\n' ;;
+esac
+`
+	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	res := unquotedValues(t.Context(), Options{Runner: &execx.Runner{Env: os.Environ()}, Helm: bin, Chart: "my chart"})
+	if len(res.Findings) != 1 {
+		t.Fatalf("got %s, %q; want one finding", res.Verdict, res.Summary)
+	}
+	if got, want := res.Findings[0].Reproduce[0], `helm install hb 'my chart' --set 'x$(touch pwned)=1'`; !strings.HasPrefix(got, want+" ") {
+		t.Errorf("reproduce line:\n got %s\nwant %s", got, want)
 	}
 }

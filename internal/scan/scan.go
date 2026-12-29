@@ -129,7 +129,7 @@ func immutableFields(ctx context.Context, o Options) (res scenario.Result) {
 		Impact:   "If confirmed, every `helm upgrade` from " + o.FromVersion + " fails with \"field is immutable\".",
 		Fix:      "Keep the field as it was, or document the migration (for StatefulSets, delete with --cascade=orphan before upgrading).",
 		Reproduce: []string{fmt.Sprintf("helmbulance test %s --scenario chart-upgrade --from-version %s%s",
-			o.Chart, o.FromVersion, fromFlag(o.From))},
+			o.Runner.Quote(o.Chart), o.Runner.Quote(o.FromVersion), fromFlag(o))},
 	}}
 	return res
 }
@@ -153,11 +153,11 @@ func withHelpers(text string, helpers map[string]string) string {
 	return out
 }
 
-func fromFlag(from string) string {
-	if from == "" {
+func fromFlag(o Options) string {
+	if o.From == "" {
 		return ""
 	}
-	return " --from " + from
+	return " --from " + o.Runner.Quote(o.From)
 }
 
 // immutableChanges lists the immutable fields that differ between an object of the earlier
@@ -294,7 +294,7 @@ func firstUpgradeRestart(o Options) (res scenario.Result) {
 		Evidence:  evidence,
 		Impact:    "If confirmed, the first `helm upgrade` replaces these pods once for nothing; with one replica or Recreate that is an outage.",
 		Fix:       "Hash the values that feed the Secret instead of the rendered template; generated values never change after install.",
-		Reproduce: []string{fmt.Sprintf("helmbulance test %s --scenario upgrade-without-values   # HB-UV-003", o.Chart)},
+		Reproduce: []string{fmt.Sprintf("helmbulance test %s --scenario upgrade-without-values   # HB-UV-003", o.Runner.Quote(o.Chart))},
 	}}
 	return res
 }
@@ -361,7 +361,7 @@ func regeneratedSecrets(ctx context.Context, o Options) (res scenario.Result) {
 			Evidence:  onUpgrade,
 			Impact:    "If confirmed, every `helm upgrade` replaces these values: credentials stop matching what the data was created with, and pods that hash the Secret restart.",
 			Fix:       "Keep generated values with `lookup`, and support an existingSecret for tools that render without cluster access. A pre-install hook keeps the value under Helm but not under Argo CD, which runs the hook on every sync (HB-GR-001).",
-			Reproduce: []string{fmt.Sprintf("helmbulance test %s --scenario upgrade-without-values   # HB-UV-001", o.Chart)},
+			Reproduce: []string{fmt.Sprintf("helmbulance test %s --scenario upgrade-without-values   # HB-UV-001", o.Runner.Quote(o.Chart))},
 		})
 	}
 	if len(onSync) > 0 {
@@ -372,7 +372,7 @@ func regeneratedSecrets(ctx context.Context, o Options) (res scenario.Result) {
 			Evidence:  onSync,
 			Impact:    "If confirmed, Helm keeps the first value, but Argo CD and other tools that render with `helm template` render every sync as an install and run install hooks each time, so each sync writes a value the running release does not use.",
 			Fix:       "Take the value from values or an existingSecret. For a hook, an ignoreDifferences entry does not help: Argo CD applies hooks on every sync, outside the diff.",
-			Reproduce: []string{fmt.Sprintf("helmbulance test %s --scenario gitops-render   # HB-GR-001", o.Chart)},
+			Reproduce: []string{fmt.Sprintf("helmbulance test %s --scenario gitops-render   # HB-GR-001", o.Runner.Quote(o.Chart))},
 		})
 	}
 	return res
@@ -491,7 +491,7 @@ func unquotedValues(ctx context.Context, o Options) (res scenario.Result) {
 		if gone, added := shapeDiff(before, shapes(objs)); len(gone)+len(added) > 0 {
 			evidence = append(evidence, fmt.Sprintf("`%s`: quoted, %s; unquoted (%s), %s", c.key,
 				fieldList(gone), c.value, fieldList(added)))
-			repro = append(repro, fmt.Sprintf("helm install hb %s --set %s=%s   # quoted in values.yaml, unquoted here", o.Chart, c.key, c.value))
+			repro = append(repro, fmt.Sprintf("helm install hb %s --set %s   # quoted in values.yaml, unquoted here", o.Runner.Quote(o.Chart), o.Runner.Quote(c.key+"="+c.value)))
 		}
 	}
 	summaryNote := ""
