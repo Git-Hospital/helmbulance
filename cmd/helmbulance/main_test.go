@@ -278,6 +278,7 @@ func TestRefuseTraffic(t *testing.T) {
 		{"", "", false},
 		{"web:80", "", false},
 		{"web:80", "/", false},
+		{"web:1", "/", false},
 		{"web:65535", "/healthz", false},
 		{"", "healthz", true},
 		{"", "/health z", true},
@@ -416,6 +417,7 @@ func TestParseArgs(t *testing.T) {
 		{[]string{"--report-dir", "out", "./c", "--strict"}, "./c", true, true, "", "out"},
 		{[]string{"-f", "a.yaml", "./c", "-f", "b.yaml"}, "./c", true, false, "a.yaml,b.yaml", ""},
 		{[]string{"--strict"}, "", true, true, "", ""},
+		{nil, "", true, false, "", ""},
 		// A shell glob after one -f: b.yaml would be dropped, and the flags after it.
 		{[]string{"./c", "-f", "a.yaml", "b.yaml", "--strict"}, "", false, false, "", ""},
 		{[]string{"--strict", "./c", "./d"}, "", false, false, "", ""},
@@ -437,6 +439,14 @@ func TestParseArgs(t *testing.T) {
 		}
 		if ok && (*strict != c.strict || files.String() != c.files || *out != c.out) {
 			t.Errorf("parseArgs(%q): strict %v, -f %q, --report-dir %q; want %v, %q, %q", c.args, *strict, files.String(), *out, c.strict, c.files, c.out)
+		}
+	}
+}
+
+func TestDefaultTimeout(t *testing.T) {
+	for name, run := range map[string]func([]string) int{"test": test, "matrix": matrixCmd} {
+		if out := stderrOf(t, func() { run([]string{"-h"}) }); !strings.Contains(out, "(default 10m0s)") {
+			t.Errorf("%s -h does not name a default timeout of ten minutes:\n%s", name, out)
 		}
 	}
 }
@@ -612,6 +622,7 @@ env:
     value: ascending-order
 pin:
   apiToken: 012345670
+  floatToken: 7654321.5
 s3:
   secretAccessKey: S3Secret-2f2f
   secret_key: S3Secret-3a3a
@@ -631,6 +642,7 @@ db:
 	for _, want := range []string{
 		"AliasSecret-3c3c", "MergedSecret-4d4d", "Fernet-5e5e", "Jwt-6f6f", "Account-7a7a", "Conn-8b8b",
 		"SslKey-9c9c", "Stripe-0d0d", "S3Secret-2f2f", "S3Secret-3a3a", "S3Secret-4b4b", "SecondDoc-1e1e", "012345670", "2.739128e+06", "2739128",
+		"7654321.5", "7.6543215e+06",
 	} {
 		if !slices.Contains(got, want) {
 			t.Errorf("fileSecrets is missing %q: %q", want, got)
@@ -779,6 +791,17 @@ func TestFileSecretsWalksAnAliasAgainUnderAnotherKey(t *testing.T) {
 	}
 	if got := fileSecrets([]string{values}); !slices.Contains(got, "TlsKey-8b8b") {
 		t.Errorf("fileSecrets = %q, want tls.key through the alias", got)
+	}
+}
+
+// An item of tokens can be an alias. Where the anchor is defined, value is no credential.
+func TestFileSecretsWalksAnAliasInAList(t *testing.T) {
+	values := filepath.Join(t.TempDir(), "values.yaml")
+	if err := os.WriteFile(values, []byte("ci: &ci {name: ci, value: Token-1a1a}\ntokens: [*ci]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := fileSecrets([]string{values}); !slices.Contains(got, "Token-1a1a") {
+		t.Errorf("fileSecrets = %q, want the value of the aliased item", got)
 	}
 }
 
@@ -969,6 +992,24 @@ func TestWritePartial(t *testing.T) {
 	}
 	if got.Results[1].Verdict != scenario.Inconclusive || !strings.HasPrefix(got.Results[1].Summary, "not run yet") {
 		t.Errorf("b: %+v, want INCONCLUSIVE not run yet", got.Results[1])
+	}
+}
+
+// A partial report that cannot be written is said, and one that can is not complained about.
+func TestWritePartialSaysWhenItCannotWrite(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "file")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	write := func(dir string) string {
+		return stderrOf(t, func() { writePartial(report.Report{}, execx.NewSandboxRunner(), time.Now(), nil, nil, nil, dir) })
+	}
+	if out := write(file); !strings.Contains(out, "could not write the partial report") {
+		t.Errorf("into a file: %q", out)
+	}
+	if out := write(filepath.Join(dir, "ok")); out != "" {
+		t.Errorf("into a directory: %q", out)
 	}
 }
 
