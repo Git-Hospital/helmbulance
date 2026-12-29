@@ -805,6 +805,33 @@ func TestFileSecretsWalksAnAliasInAList(t *testing.T) {
 	}
 }
 
+// helm resolves merge keys and aliases before a chart sees a value, so a credential has to be found
+// however the file puts it together, and in the form helm gives it.
+func TestFileSecretsReadsAMappingAsHelmDoes(t *testing.T) {
+	for _, c := range []struct{ name, yaml string }{
+		{"merge", "b: &b {alice: Pw-6f6f}\npasswords: {<<: *b}"},
+		{"merge of a list", "b: &b {alice: Pw-6f6f}\npasswords: {<<: [{carol: x}, *b]}"},
+		{"merge of a mapping in a list", "passwords: {<<: [{alice: Pw-6f6f}]}"},
+		{"merge in a merge", "b: &b {alice: Pw-6f6f}\nc: &c {<<: [*b]}\npasswords: {<<: [*c]}"},
+		{"merge of itself", "passwords: &a {alice: Pw-6f6f, <<: *a}"},
+		{"key is an alias", "k: &k password\ndb: {*k : Pw-6f6f}"},
+		{"env name from a merge", "n: &n {name: DB_PASSWORD}\nenv: [{<<: *n, value: Pw-6f6f}]"},
+		{"env value from a merge", "v: &v {value: Pw-6f6f}\nenv: [{name: DB_PASSWORD, <<: *v}]"},
+		// helm takes the last name in the file, merged or not.
+		{"env name replaced by a merge", "env: [{name: LOG_LEVEL, value: Pw-6f6f, <<: {name: DB_PASSWORD}}]"},
+		{"env name given twice", "env: [{name: LOG_LEVEL, name: DB_PASSWORD, value: Pw-6f6f}]"},
+		{"binary", "password: !!binary UHctNmY2Zg=="},
+	} {
+		values := filepath.Join(t.TempDir(), "values.yaml")
+		if err := os.WriteFile(values, []byte(c.yaml+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if got := fileSecrets([]string{values}); !slices.Contains(got, "Pw-6f6f") {
+			t.Errorf("%s: fileSecrets = %q, want the credential", c.name, got)
+		}
+	}
+}
+
 // #170: a map under a plural credential key holds credentials by name, like the list form. Keys in
 // it that point at a Secret stay readable.
 func TestFileSecretsMapUnderACredentialKey(t *testing.T) {
@@ -1045,9 +1072,9 @@ func TestSetSecretsHidesShortSecretLines(t *testing.T) {
 		t.Fatal(err)
 	}
 	runner := execx.NewSandboxRunner()
-	setSecrets(runner, nil, []string{values})
-	_, stderr, _ := runner.RunCapture(t.Context(), "/bin/sh", "-c", `cat "$0" >&2; exit 1`, values)
-	for _, leak := range []string{"Pw1a2b3c", "Pw4d5e6f", "Tk-91xq7", "example.com"} {
+	setSecrets(runner, []string{"cert=Set-1a1a\nSet-2b2b"}, []string{values})
+	_, stderr, _ := runner.RunCapture(t.Context(), "/bin/sh", "-c", `cat "$0" >&2; printf 'cert: |\n  Set-1a1a\n  Set-2b2b\n' >&2; exit 1`, values)
+	for _, leak := range []string{"Pw1a2b3c", "Pw4d5e6f", "Tk-91xq7", "example.com", "Set-1a1a", "Set-2b2b"} {
 		if strings.Contains(string(stderr), leak) {
 			t.Errorf("stderr shows %q:\n%s", leak, stderr)
 		}

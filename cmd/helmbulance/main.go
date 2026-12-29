@@ -370,11 +370,11 @@ func refuseMissingTools(tools ...string) bool {
 }
 
 // setSecrets gives the runner the values to hide from reports: the --set values, and the secret
-// values of local -f files with the short lines of their multi-line ones.
+// values of local -f files, and the short lines of the multi-line ones.
 func setSecrets(runner *execx.Runner, sets, files []string) {
 	values := fileSecrets(files)
 	runner.Secrets = append(execx.SetValues(sets), execx.SecretValues(values)...)
-	runner.SecretLines = execx.SecretLines(values)
+	runner.SecretLines = execx.SecretLines(append(execx.SetValues(sets), values...))
 }
 
 // fileSecrets returns the values in local -f files that a key names as a credential or TLS
@@ -466,19 +466,17 @@ func secretScalars(n *yaml.Node, parent string, out []string, depth int, seen ma
 		}
 		// grafana's envRenderSecret: {NAME: value} is rendered into a Secret, so every value is one.
 		allSecret := strings.EqualFold(parent, "envRenderSecret")
+		entries := mappingEntries(n)
 		envSecret := false
-		for i := 0; i+1 < len(n.Content); i += 2 {
-			if k, v := n.Content[i], resolveAlias(n.Content[i+1]); k.Value == "name" && v.Kind == yaml.ScalarNode && envSecretName(v.Value) {
+		for _, e := range entries {
+			// Any name counts: helm applies merge keys and repeated keys in the order of the file, so a
+			// later one can replace the item's own.
+			if e.key.Value == "name" && e.value.Kind == yaml.ScalarNode && envSecretName(e.value.Value) {
 				envSecret = true
 			}
 		}
-		for i := 0; i+1 < len(n.Content); i += 2 {
-			k, v := n.Content[i], resolveAlias(n.Content[i+1])
-			if k.Value == "<<" {
-				// A merge key puts the aliased mapping's keys into this one, under the same parent.
-				out = secretScalars(v, parent, out, depth+1, seen)
-				continue
-			}
+		for _, e := range entries {
+			k, v := e.key, e.value
 			secret := secretKey(k.Value) || tlsKey(parent, k.Value)
 			switch {
 			case v.Kind == yaml.ScalarNode && (secret || allSecret || (envSecret && k.Value == "value") ||
@@ -640,6 +638,40 @@ func envSecretName(name string) bool {
 	return strings.HasSuffix(n, "_KEY") || strings.HasSuffix(n, "APIKEY")
 }
 
+type entry struct{ key, value *yaml.Node }
+
+// mappingEntries returns every key and value a mapping can get in helm: a key can be an alias too,
+// and a merge key (<<) adds the entries of one mapping or of a list of them. A key can be there more
+// than once. Which one helm keeps depends on their order in the file, so all of them count.
+func mappingEntries(n *yaml.Node) []entry {
+	var out []entry
+	seen := map[*yaml.Node]bool{}
+	var add func(n *yaml.Node)
+	add = func(n *yaml.Node) {
+		if n.Kind != yaml.MappingNode || seen[n] {
+			return
+		}
+		seen[n] = true
+		var merged []*yaml.Node
+		for i := 0; i+1 < len(n.Content); i += 2 {
+			k, v := resolveAlias(n.Content[i]), resolveAlias(n.Content[i+1])
+			switch {
+			case k.Tag != "!!merge":
+				out = append(out, entry{k, v})
+			case v.Kind == yaml.SequenceNode:
+				merged = append(merged, v.Content...)
+			default:
+				merged = append(merged, v)
+			}
+		}
+		for _, m := range merged {
+			add(resolveAlias(m))
+		}
+	}
+	add(n)
+	return out
+}
+
 // resolveAlias follows *anchor to the node it names, so password: *pw is read like the value.
 func resolveAlias(n *yaml.Node) *yaml.Node {
 	for n.Kind == yaml.AliasNode && n.Alias != nil {
@@ -649,9 +681,15 @@ func resolveAlias(n *yaml.Node) *yaml.Node {
 }
 
 // scalarForms is a scalar as written, and a number also as helm prints it once it has read the
-// value into a float64 (12345678 becomes 1.2345678e+07 in a template).
+// value into a float64 (12345678 becomes 1.2345678e+07 in a template). helm decodes a !!binary one.
 func scalarForms(v *yaml.Node) []string {
 	forms := []string{v.Value}
+	if v.ShortTag() == "!!binary" {
+		var s string
+		if v.Decode(&s) == nil {
+			forms = append(forms, s)
+		}
+	}
 	if v.Tag == "!!int" || v.Tag == "!!float" {
 		// An integer first, with its base: helm reads 012345670 as octal, so 2739128 is printed, and
 		// ParseFloat would take it as decimal (review of #122).
