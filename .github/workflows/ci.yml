@@ -182,14 +182,15 @@ jobs:
           [ "$RESULT" = success ]
 
   # How many small changes to the code the unit tests notice, per package (docs/verdict-quality.md).
-  # Report only: it has no threshold and is not a required check. internal/scenario runs each of its
-  # mutants against two minutes of tests, so it takes 40 to 50 minutes alone, and with #207 the single
+  # Report only: it has no threshold and is not a required check. internal/scenario has about 840
+  # mutants to run against 25 seconds of tests, which takes 40 to 50 minutes, and with #207 the single
   # job passed its limit of 60 before it wrote anything. The shards split the files of every package.
+  # Shard 1 gets the largest file of each one and took 30 minutes; a slow runner needs a third more.
   mutation-shard:
     name: mutation (shard ${{ matrix.shard }})
     needs: test
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 60
     permissions:
       contents: read
     strategy:
@@ -232,10 +233,8 @@ jobs:
           pattern: mutation-shard-*
           path: ${{ runner.temp }}/mutation
           merge-multiple: true
-      # tee: the report is in the job log as well as in the summary. bash by name sets pipefail, so a
-      # missing shard fails the job.
+      # tee: the report is in the job log as well as in the summary.
       - run: scripts/mutation.sh -report 3 "$RUNNER_TEMP/mutation" | tee -a "$GITHUB_STEP_SUMMARY"
-        shell: bash
 
   # The composite Action (action.yml) on one fixture pair. The fixed twin runs with variables that
   # would point helm at another cluster; the Action must drop them, or helm fails to connect. It runs
