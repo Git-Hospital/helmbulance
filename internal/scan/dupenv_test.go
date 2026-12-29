@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Git-Hospital/helmbulance/internal/execx"
 	"github.com/Git-Hospital/helmbulance/internal/helm"
 )
 
@@ -36,13 +37,13 @@ func TestDuplicateEnv(t *testing.T) {
 // The report hides --set values of four or more characters on its own, so a shorter one has to be
 // left out of the line here.
 func TestInstallLineHoldsNoSetValue(t *testing.T) {
-	got := installLine(Options{Chart: "./c", Values: helm.Values{Files: []string{"v.yaml"}, Sets: []string{"auth.short=abc,n=1", "auth.long=long-0702"}}})
+	got := installLine(Options{Runner: &execx.Runner{}, Chart: "./c", Values: helm.Values{Files: []string{"v.yaml"}, Sets: []string{"auth.short=abc,n=1", "auth.long=long-0702"}}})
 	for _, value := range []string{"abc", "=1", "long-0702"} {
 		if strings.Contains(got, value) {
 			t.Errorf("%q is in the line: %s", value, got)
 		}
 	}
-	if want := `helm install hb ./c -f v.yaml --set 'auth.short'="${HB_SET_AUTH_SHORT:?`; !strings.HasPrefix(got, want) {
+	if want := `helm install hb ./c -f v.yaml --set auth.short="${HB_SET_AUTH_SHORT:?`; !strings.HasPrefix(got, want) {
 		t.Errorf("line:\n got %s\nwant it to start with %s", got, want)
 	}
 }

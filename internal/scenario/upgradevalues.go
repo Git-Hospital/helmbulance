@@ -268,7 +268,7 @@ func withRestarts(res Result, restarted restarts, installCmd, reuseCmd []execx.C
 	}
 	var repro []string
 	for _, c := range installCmd {
-		repro = append(repro, execx.ReproLine(c.Line))
+		repro = append(repro, c.Repro)
 	}
 	var evidence []string
 	for _, o := range restarted.owners {
@@ -296,7 +296,7 @@ func withRestarts(res Result, restarted restarts, installCmd, reuseCmd []execx.C
 		Fix: "Usually a pod-template annotation that changes on every render, such as a checksum of a " +
 			"Secret with a generated value, a timestamp or randAlphaNum. Keep generated values stable " +
 			"(see HB-UV-001) and hash only inputs that come from values.",
-		Reproduce: concat(repro, execx.ReproLine(reuseCmd[0].Line)),
+		Reproduce: concat(repro, reuseCmd[0].Repro),
 	})
 	res.Verdict = Fail
 	res.Summary = fmt.Sprintf("%d problem(s) across upgrades", len(res.Findings)) + incomplete
@@ -364,14 +364,14 @@ func (s UpgradeValues) verdict(ctx context.Context, res Result, installed, reuse
 
 	var repro []string
 	for _, c := range installCmd {
-		repro = append(repro, execx.ReproLine(c.Line))
+		repro = append(repro, c.Repro)
 	}
 
 	control := oracle.Diff(installed, reused)
 	regenerated, added := splitAdded(control)
 	regenerated, rotated := splitExpected(regenerated, env.ExpectedRotation)
 	if len(regenerated) > 0 {
-		steps := concat(repro, execx.ReproLine(reuseCmd[0].Line))
+		steps := concat(repro, reuseCmd[0].Repro)
 		impact, fix := regeneratedAdvice(regenerated)
 		res.Findings = append(res.Findings, Finding{
 			ID:        "HB-UV-001",
@@ -396,7 +396,7 @@ func (s UpgradeValues) verdict(ctx context.Context, res Result, installed, reuse
 		rotated = append(rotated, more...)
 	}
 	if len(changes) > 0 {
-		steps := concat(repro, execx.ReproLine(filesCmd[0].Line))
+		steps := concat(repro, filesCmd[0].Repro)
 		title := "Secret values are lost when an upgrade leaves out an install-time --set"
 		if len(env.Values.Sets) == 0 {
 			title = "Secret values change when the release is upgraded from its values files"

@@ -6,7 +6,6 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/Git-Hospital/helmbulance/internal/execx"
 	"github.com/Git-Hospital/helmbulance/internal/scenario"
 )
 
@@ -126,5 +125,5 @@ func installLine(o Options) string {
 	for _, s := range o.Values.Sets {
 		args = append(args, "--set", s)
 	}
-	return execx.ReproLine(execx.Mask("helm", args))
+	return o.Runner.Repro("helm", args...)
 }

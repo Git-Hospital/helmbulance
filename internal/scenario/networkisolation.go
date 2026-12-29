@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Git-Hospital/helmbulance/internal/execx"
 	"github.com/Git-Hospital/helmbulance/internal/kube"
 )
 
@@ -65,7 +64,7 @@ func (s NetworkIsolation) Run(ctx context.Context, env *Env) (res Result) {
 	if err := install(ctx, env, s.Name(), release, ns, env.Chart); err != nil {
 		return inconclusive(res, "the chart did not install"+installWaiting(ctx, env, ns, err), err)
 	}
-	repro := isolationRepro(execx.ReproLine(env.Runner.Transcript()[mark].Line), ns)
+	repro := isolationRepro(env.Runner.Transcript()[mark].Repro, ns)
 
 	// An app without a readiness probe can open its ports some time after helm --wait returned.
 	// What is still not ready then may listen later, so a PASS cannot speak for it.
