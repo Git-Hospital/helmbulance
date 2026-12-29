@@ -216,7 +216,7 @@ func test(args []string) int {
 		Hasher: hasher,
 		Chart:  chart,
 		Values: helm.Values{Files: files, Sets: sets},
-		Log:    os.Stderr,
+		Log:    hidingWriter{os.Stderr, runner},
 
 		From:          *from,
 		FromVersion:   *fromVersion,
@@ -861,7 +861,7 @@ func matrixCmd(args []string) int {
 		Cluster:       "one per Kubernetes version",
 		Started:       started,
 	}
-	opts := matrix.Options{Runner: runner, Chart: chart, Values: helm.Values{Files: files, Sets: sets}, Timeout: *timeout, Log: os.Stdout}
+	opts := matrix.Options{Runner: runner, Chart: chart, Values: helm.Values{Files: files, Sets: sets}, Timeout: *timeout, Log: hidingWriter{os.Stdout, runner}}
 	var vs, names []string
 	for _, v := range strings.Split(*versions, ",") {
 		if v = strings.TrimSpace(v); v != "" {
@@ -1063,6 +1063,20 @@ func withRunTimeout(ctx context.Context, d time.Duration) (context.Context, cont
 // report hides, since a summary can name an object after one, and on one line.
 func screenLine(runner *execx.Runner, summary string) string {
 	return oneLine(runner.Hide(summary))
+}
+
+// hidingWriter hides in every write what the report hides: scenarios log the names of a chart's
+// objects and its URL. A log line is one write, so no value is split between two.
+type hidingWriter struct {
+	w      io.Writer
+	runner *execx.Runner
+}
+
+func (h hidingWriter) Write(p []byte) (int, error) {
+	if _, err := io.WriteString(h.w, h.runner.Hide(string(p))); err != nil {
+		return 0, err
+	}
+	return len(p), nil
 }
 
 // runEach runs step for each of names in order and prints its verdict. After an interrupt it starts

@@ -1020,6 +1020,21 @@ func TestSummariesOnTheTerminalHideSecrets(t *testing.T) {
 	}
 }
 
+// The lines scenarios log while they run go to a CI log too.
+func TestHidingWriter(t *testing.T) {
+	runner := execx.NewSandboxRunner()
+	runner.Secrets = []string{"guard-0701"}
+	var out strings.Builder
+	line := "deleting clusterrole/r-guard-0701, not installing https://bob:pw-guard@charts.invalid/c.tgz\n"
+	n, err := fmt.Fprint(hidingWriter{&out, runner}, line)
+	if n != len(line) || err != nil {
+		t.Errorf("wrote %d, %v; want %d, as io.Writer asks", n, err, len(line))
+	}
+	if got, want := out.String(), "deleting clusterrole/r-***, not installing https://***@charts.invalid/c.tgz\n"; got != want {
+		t.Errorf("logged %q, want %q", got, want)
+	}
+}
+
 // The same for scan, which names a Secret that uses lookup. This helm renders a new value every time.
 func TestScanOnTheTerminalHidesSecrets(t *testing.T) {
 	dir := t.TempDir()
