@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/Git-Hospital/helmbulance/internal/execx"
 	"github.com/Git-Hospital/helmbulance/internal/scenario"
 )
 
@@ -50,7 +51,7 @@ func duplicateEnv(ctx context.Context, o Options) (res scenario.Result) {
 			"value the container gets depends on how the release is applied.",
 		Fix: "Render each variable once: when values set a variable the chart also sets, leave the chart's " +
 			"entry out, or merge both sources into one map before rendering.",
-		Reproduce: []string{fmt.Sprintf("helm install hb %s%s   # with Helm 4", o.Chart, valuesFlags(o))},
+		Reproduce: []string{installLine(o) + "   # with Helm 4"},
 	}}
 	return res
 }
@@ -114,14 +115,16 @@ func duplicateNames(env any) []string {
 	return dups
 }
 
-// valuesFlags repeats the values the scan rendered with, for a Reproduce line.
-func valuesFlags(o Options) string {
-	var b strings.Builder
+// installLine is the install that shows the finding, with the values the scan rendered with. Every
+// --set value is a shell variable, as in the lines taken from a transcript: the report hides only
+// values of four or more characters by itself.
+func installLine(o Options) string {
+	args := []string{"install", "hb", o.Chart}
 	for _, f := range o.Values.Files {
-		b.WriteString(" -f " + f)
+		args = append(args, "-f", f)
 	}
 	for _, s := range o.Values.Sets {
-		b.WriteString(" --set " + s)
+		args = append(args, "--set", s)
 	}
-	return b.String()
+	return execx.ReproLine(execx.Mask("helm", args))
 }
