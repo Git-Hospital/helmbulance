@@ -42,10 +42,11 @@ deal() {
 
 # run_shard <i> <n> <directory> writes the JSON results to <directory>/shard-<i>-of-<n>.
 run_shard() {
-  local i=$1 n=$2 out=$3/shard-$1-of-$2 bin try module pkg name tests dir rel json file to exclude mine root
+  local i=$1 n=$2 out=$3/shard-$1-of-$2 try module pkg name tests dir rel json file to exclude mine root
   rm -rf "$out"
   mkdir -p "$out"
-  bin=$(mktemp -d)
+  bin=$(mktemp -d) # not local: the trap runs after the function
+  trap 'rm -rf "$bin"' EXIT
   # go has no retry of its own: sum.golang.org once answered with a stream error and failed the job
   # (7 December).
   for try in 1 2 3; do
@@ -90,6 +91,10 @@ run_shard() {
       fi
       sed -i.orig "s/^package main\$/package ${dir##*/}/" "$root/$rel"/*.go
     fi
+    # Any other package whose name is not in its path would get the same false score, and so would a
+    # main package that sed did not rename.
+    name=$(cd "$root" && go list -f '{{.Name}}' "./$rel")
+    [[ $rel = *"$name" ]] || { echo "$rel: gremlins cannot find package $name by its path" >&2; exit 1; }
     # -count=1: a cached test result would make that first run take no time at all.
     (cd "$root" && GOFLAGS="${GOFLAGS:-} -count=1" "$bin/gremlins" unleash --timeout-coefficient "$TIMEOUT_COEFFICIENT" \
       "${exclude[@]}" --output "$json" "./$rel" > "${json%.json}.log" 2>&1 < /dev/null) ||
@@ -99,7 +104,6 @@ run_shard() {
       grep -q "No results to report" "${json%.json}.log" || { cat "${json%.json}.log" >&2; exit 1; }
     fi
   done < "$out/go-list"
-  rm -rf "$bin"
   touch "$out/done"
 }
 
