@@ -10,13 +10,13 @@ import (
 // becomes $KUBECONFIG, and each --set value becomes an environment variable the shell fills in, such
 // as auth.password="${HB_SET_AUTH_PASSWORD:?…}". The values are never in the report, so the line
 // names where to put them, and the shell stops with that message when one is not set. Any other
-// argument reaches the command as it was, whatever characters it has, but with URL credentials as
-// *** and local paths as their placeholders.
+// argument reaches the command as it was, whatever characters it has, but with secrets as *** and
+// local paths as their placeholders.
 func (r *Runner) Repro(name string, args ...string) string {
 	out := []string{r.Quote(name)}
 	n := &placeholders{byKey: map[string]string{}, taken: map[string]bool{}}
 	set := func(flag, value string) string {
-		return setPlaceholders(r.HidePaths(RedactURLs(maskValue(flag, value))), n)
+		return setPlaceholders(r.hideArg(maskValue(flag, value)), n)
 	}
 	flag := ""
 	for _, a := range args {
@@ -37,20 +37,27 @@ func (r *Runner) Repro(name string, args ...string) string {
 	return strings.Join(out, " ")
 }
 
-// Quote is one argument as a shell word, for a command in a report. URL credentials and local paths
-// are hidden first, since they are not found in quoted text, and a placeholder at the start stays
-// outside the quotes: the shell expands ~ and $HELMBULANCE_STATE_DIR.
+// Quote is one argument as a shell word, for a command in a report. Everything is hidden first: a
+// values file that comes with a chart can name a piece of shell quoting as its password, and ***
+// put over a quote would open it. A placeholder at the start stays outside the quotes with the
+// slash after it, as sh and bash need to expand ~.
 func (r *Runner) Quote(arg string) string {
-	arg = r.HidePaths(RedactURLs(arg))
+	arg = r.hideArg(arg)
 	for _, p := range r.Paths {
-		if rest, ok := strings.CutPrefix(arg, p); ok && (rest == "" || rest[0] == '/') {
-			if rest == "" {
-				return p
-			}
-			return p + shellWord(rest)
+		if arg == p {
+			return p
+		}
+		if rest, ok := strings.CutPrefix(arg, p+"/"); ok && rest != "" {
+			return p + "/" + shellWord(rest)
 		}
 	}
 	return shellWord(arg)
+}
+
+// hideArg is hide for one argument. SecretLines are left out: they are whole lines of a text, and
+// an argument such as a release name can equal one.
+func (r *Runner) hideArg(arg string) string {
+	return r.HidePaths(RedactURLs(Redact(arg, r.Secrets)))
 }
 
 var plainWord = regexp.MustCompile(`^[\w@%+:,./-][\w@%+=:,./-]*$`)

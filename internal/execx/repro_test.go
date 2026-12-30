@@ -24,11 +24,29 @@ func TestRepro(t *testing.T) {
 		{[]string{"install", "r", "./chart", "--set", "a.b=1", "--set", "a_b=2"},
 			`helm install r ./chart --set a.b="${HB_SET_A_B:?set HB_SET_A_B to the value given with --set}" --set a_b="${HB_SET_A_B_2:?set HB_SET_A_B_2 to the value given with --set}"`},
 		{[]string{"install", "r", "https://bob:pw@charts.invalid/c.tgz", "-f", "/home/ege/my values.yaml", "-f", "/state/v.yaml"},
-			`helm install r 'https://***@charts.invalid/c.tgz' -f ~'/my values.yaml' -f $HELMBULANCE_STATE_DIR/v.yaml`},
+			`helm install r 'https://***@charts.invalid/c.tgz' -f ~/'my values.yaml' -f $HELMBULANCE_STATE_DIR/v.yaml`},
 	} {
 		if got := r.Repro("helm", c.args...); got != c.want {
 			t.Errorf("Repro(%q) =\n %s\nwant\n %s", c.args, got, c.want)
 		}
+	}
+}
+
+// What is hidden is hidden before the quotes go in, so a secret that is a piece of shell quoting
+// cannot open them, and one with an apostrophe is still found.
+func TestQuoteHidesSecretsFirst(t *testing.T) {
+	r := &Runner{Secrets: []string{`"'"'`, "pa'ss12"}, SecretLines: []string{"hb"}}
+	for arg, want := range map[string]string{
+		"a';touch pwned;'=1":              `'a'"'"';touch pwned;'"'"'=1'`,
+		"https://h.invalid/pa'ss12/c.tgz": "'https://h.invalid/***/c.tgz'",
+		"hb":                              "hb",
+	} {
+		if got := r.Quote(arg); got != want {
+			t.Errorf("Quote(%q) = %s, want %s", arg, got, want)
+		}
+	}
+	if got, want := r.Repro("helm", "--set", "pa'ss12=1"), `helm --set '***'="${HB_SET____:?set HB_SET____ to the value given with --set}"`; got != want {
+		t.Errorf("Repro = %s, want %s", got, want)
 	}
 }
 
@@ -70,6 +88,19 @@ func TestReproPreservesSetKeysInShells(t *testing.T) {
 			if err != nil || string(out) != "--set|"+key+"=value|" {
 				t.Errorf("output %q, error %v; want original key %q", out, err, key)
 			}
+		}
+	})
+}
+
+// The shell expands the placeholder of a path that needs quotes.
+func TestReproPathsExpandInShells(t *testing.T) {
+	r := &Runner{Paths: map[string]string{"/home/ege": "~", "/state": "$HELMBULANCE_STATE_DIR"}}
+	shells(t, func(t *testing.T, shell string) {
+		cmd := exec.Command(shell, "-c", r.Repro("printf", "%s|", "/home/ege", "/home/ege/my charts/c", "/state/my values.yaml"))
+		cmd.Env = append(cmd.Environ(), "HOME=/h", "HELMBULANCE_STATE_DIR=/s")
+		out, err := cmd.CombinedOutput()
+		if want := "/h|/h/my charts/c|/s/my values.yaml|"; err != nil || string(out) != want {
+			t.Errorf("got %q, %v, want %q", out, err, want)
 		}
 	})
 }

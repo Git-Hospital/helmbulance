@@ -165,8 +165,11 @@ func (r *Report) redact() {
 			for k, e := range f.Evidence {
 				f.Evidence[k] = hide(e)
 			}
+			// Runner.Quote hid the secrets in these before it quoted them. Hiding them again could put
+			// *** over a quote, and the rest of the line would run as a command. A URL match ends
+			// before a quote.
 			for k, c := range f.Reproduce {
-				f.Reproduce[k] = hide(c)
+				f.Reproduce[k] = execx.RedactURLs(c)
 			}
 		}
 	}

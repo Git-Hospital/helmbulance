@@ -85,6 +85,26 @@ func TestWriteRedactsEveryField(t *testing.T) {
 	}
 }
 
+// A reproduce line comes quoted, with its secrets hidden. The secrets of a chart's own values file
+// can be a piece of that quoting, so they are not looked for again.
+func TestWriteKeepsTheQuotesOfReproduceLines(t *testing.T) {
+	runner := &execx.Runner{Secrets: []string{`"'"'`}}
+	line := "helm install hb c --set " + runner.Quote("a';touch pwned;'=1")
+	r := &Report{Hide: runner.Hide, Results: []scenario.Result{{Scenario: "scan:unquoted-values", Verdict: scenario.Fail,
+		Findings: []scenario.Finding{{ID: "HB-SCAN-004", Title: "x", Reproduce: []string{line}}}}}}
+	dir := t.TempDir()
+	if err := r.Write(dir); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "report.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), "\n"+line+"\n") {
+		t.Errorf("want the line as it was, %s, in:\n%s", line, b)
+	}
+}
+
 // A chart URL can carry credentials; report files are shared, the terminal is not.
 func TestWriteHidesChartURLCredentials(t *testing.T) {
 	dir := t.TempDir()
