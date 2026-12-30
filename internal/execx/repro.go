@@ -16,7 +16,7 @@ func (r *Runner) Repro(name string, args ...string) string {
 	out := []string{r.Quote(name)}
 	n := &placeholders{byKey: map[string]string{}, taken: map[string]bool{}}
 	set := func(flag, value string) string {
-		return setPlaceholders(r.hideArg(maskValue(flag, value)), n)
+		return r.setPlaceholders(maskValue(flag, value), n)
 	}
 	flag := ""
 	for _, a := range args {
@@ -101,18 +101,20 @@ func (p *placeholders) unkeyed() string {
 }
 
 // setPlaceholders replaces the masked parts of one --set value ("a=***,b.c=***", or "***" for a
-// whole JSON object) with shell variables.
-func setPlaceholders(value string, p *placeholders) string {
+// whole JSON object) with shell variables. Secrets are hidden in each key by itself: one such as
+// "***," would match the mask, and the line would pass *** on as the value.
+func (r *Runner) setPlaceholders(value string, p *placeholders) string {
 	parts := strings.Split(value, ",")
 	for i, part := range parts {
-		key, masked, ok := strings.Cut(part, "=")
+		key, ok := strings.CutSuffix(part, "=***")
 		switch {
-		case ok && masked == "***":
+		case ok:
+			key = r.hideArg(key)
 			parts[i] = shellWord(key) + "=" + shellVar(p.forKey(key))
 		case part == "***":
 			parts[i] = shellVar(p.unkeyed())
 		default: // the start of a key with a comma in it
-			parts[i] = shellWord(part)
+			parts[i] = shellWord(r.hideArg(part))
 		}
 	}
 	return strings.Join(parts, ",")

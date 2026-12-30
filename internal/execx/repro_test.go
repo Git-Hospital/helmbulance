@@ -50,6 +50,18 @@ func TestQuoteHidesSecretsFirst(t *testing.T) {
 	}
 }
 
+// A values file that comes with a chart can name a piece of the mask as its password. Each value
+// stays a variable, so the shell still stops when one is not set.
+func TestReproKeepsPlaceholders(t *testing.T) {
+	args := []string{"install", "r", "./c", "--set", "auth.password=pw,image.tag=1"}
+	want := (&Runner{}).Repro("helm", args...)
+	for _, secret := range []string{"***,", "=***", "****", "***,image"} {
+		if got := (&Runner{Secrets: []string{secret}}).Repro("helm", args...); got != want {
+			t.Errorf("with the secret %q:\n got %s\nwant %s", secret, got, want)
+		}
+	}
+}
+
 // shells are the ones a reproduce line gets pasted into.
 func shells(t *testing.T, run func(t *testing.T, shell string)) {
 	for _, shell := range []string{"sh", "bash", "zsh"} {
@@ -79,7 +91,7 @@ func TestReproRunsInAShell(t *testing.T) {
 
 func TestReproPreservesSetKeysInShells(t *testing.T) {
 	shells(t, func(t *testing.T, shell string) {
-		for _, key := range []string{`nodeSelector.kubernetes\.io/os`, `ingress.hosts[0].host`, `a'b`, `a b`, `x$(touch pwned)`, `a b\,c`} {
+		for _, key := range []string{`nodeSelector.kubernetes\.io/os`, `ingress.hosts[0].host`, `a'b`, `a b`, `x$(touch pwned)`, `a b\,c`, `a\=b`} {
 			cmd := exec.Command(shell, "-c", (&Runner{}).Repro("printf", "%s|", "--set", key+"=value"))
 			cmd.Dir = t.TempDir()
 			// The variable of a key with a comma in it is named after the part behind the comma.

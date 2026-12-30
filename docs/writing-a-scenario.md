@@ -28,7 +28,7 @@ Each rule below is enforced by code that already exists. Use it rather than writ
 | Read Secrets only once they stop changing, and only the release's own | An operator or a Job can write Secrets for a while after install | `newSecretReader(ctx, env, release, ns).snapshot()`, which uses `oracle.Settle` |
 | Watch workloads until they settle | `helm --wait` returns as soon as pods are ready; a crash seconds later is missed | `Settle(ctx, check)` in `settle.go` |
 | A summary that says what was not checked | A PASS must not claim more than was compared | `withNotes(summary, note(label, items)...)`; `noSecretsTested` when no key was compared |
-| Reproduce steps are commands that ran | A reader can run them on their own cluster | `c.Repro` of `env.Runner.Transcript()` entries |
+| Reproduce steps are commands that ran | A reader can run them on their own cluster | `c.Repro` of `env.Runner.Transcript()` entries. In a line you write yourself, each name or path goes through `Runner.Quote`: `Write` does not look for secrets in these lines |
 
 Values never reach a report. Secret values are compared as keyed hashes (`env.Hasher`), and `--set` values are masked in the transcript.
 
