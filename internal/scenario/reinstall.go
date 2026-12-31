@@ -6,7 +6,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/Git-Hospital/helmbulance/internal/execx"
 	"github.com/Git-Hospital/helmbulance/internal/kube"
 	"github.com/Git-Hospital/helmbulance/internal/oracle"
 )
@@ -60,7 +59,7 @@ func (s Reinstall) Run(ctx context.Context, env *Env) (res Result) {
 	}
 	var repro []string
 	for _, c := range env.Runner.Transcript()[mark:] {
-		repro = append(repro, execx.ReproLine(c.Line))
+		repro = append(repro, c.Repro)
 	}
 
 	secrets := newSecretReader(ctx, env, release, ns)
@@ -547,7 +546,7 @@ func claimsIn(volumes []volume, state string) []string {
 func transcriptRepro(env *Env, mark int) []string {
 	var lines []string
 	for _, c := range env.Runner.Transcript()[mark:] {
-		lines = append(lines, execx.ReproLine(c.Line))
+		lines = append(lines, c.Repro)
 	}
 	return lines
 }

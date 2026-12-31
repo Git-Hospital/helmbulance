@@ -42,7 +42,8 @@ type Report struct {
 	// last partial report (#164).
 	Complete bool `json:"complete"`
 
-	// Hide masks secret values, URL credentials and local paths. Write applies it to every field,
+	// Hide masks secret values, URL credentials and local paths. Write applies it to every field
+	// but the reproduce lines, which Runner.Repro and Runner.Quote hid secrets in,
 	// so nothing reaches report.json or report.md around the runner's masking. It is idempotent.
 	Hide func(string) string `json:"-"`
 }
@@ -165,8 +166,11 @@ func (r *Report) redact() {
 			for k, e := range f.Evidence {
 				f.Evidence[k] = hide(e)
 			}
+			// Runner.Quote hid the secrets in these before it quoted them. Hiding them again could put
+			// *** over a quote, and the rest of the line would run as a command. Control characters go
+			// too, in the JSON files as in Markdown: a terminal takes a pasted ^C as the key.
 			for k, c := range f.Reproduce {
-				f.Reproduce[k] = hide(c)
+				f.Reproduce[k] = execx.RedactURLs(commandLine(c))
 			}
 		}
 	}

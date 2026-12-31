@@ -50,7 +50,7 @@ func TestMarkdownEscapesCarriageReturn(t *testing.T) {
 	}
 }
 
-// Every field Write persists goes through Hide, so no field leaks a secret value, URL credential or
+// Every field Write persists is redacted, so no field leaks a secret value, URL credential or
 // local path around the runner's masking (review item 1).
 func TestWriteRedactsEveryField(t *testing.T) {
 	runner := &execx.Runner{Secrets: []string{"setval"}, Paths: map[string]string{"/home/zztester": "~"}}
@@ -81,6 +81,46 @@ func TestWriteRedactsEveryField(t *testing.T) {
 			if strings.Contains(string(b), leak) {
 				t.Errorf("%s leaks %q:\n%s", name, leak, b)
 			}
+		}
+	}
+}
+
+// A reproduce line comes quoted, with its secrets hidden. The secrets of a chart's own values file
+// can be a piece of that quoting, so they are not looked for again.
+func TestWriteKeepsTheQuotesOfReproduceLines(t *testing.T) {
+	runner := &execx.Runner{Secrets: []string{`"'"'`}}
+	line := "helm install hb c --set " + runner.Quote("a';touch pwned;'=1")
+	r := &Report{Hide: runner.Hide, Results: []scenario.Result{{Scenario: "scan:unquoted-values", Verdict: scenario.Fail,
+		Findings: []scenario.Finding{{ID: "HB-SCAN-004", Title: "x", Reproduce: []string{line}}}}}}
+	dir := t.TempDir()
+	if err := r.Write(dir); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "report.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), "\n"+line+"\n") {
+		t.Errorf("want the line as it was, %s, in:\n%s", line, b)
+	}
+}
+
+// A key can hold a ^C, which ends the quoted word when the line is pasted into a terminal.
+func TestWriteDropsControlsInReproduceLines(t *testing.T) {
+	line := "helm install hb c --set 'a\x03\ntouch pwned\n#=1'"
+	r := &Report{Hide: func(s string) string { return s }, Results: []scenario.Result{{Scenario: "scan:unquoted-values", Verdict: scenario.Fail,
+		Findings: []scenario.Finding{{ID: "HB-SCAN-004", Title: "x", Reproduce: []string{line}}}}}}
+	dir := t.TempDir()
+	if err := r.Write(dir); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"report.json", "report.md", "report.sarif"} {
+		b, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(b), "--set 'a touch pwned #=1'") {
+			t.Errorf("%s: want the key on one line without the control character:\n%s", name, b)
 		}
 	}
 }

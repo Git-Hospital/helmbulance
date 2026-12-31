@@ -21,6 +21,9 @@ type Command struct {
 	Line     string        `json:"line"`
 	Duration time.Duration `json:"duration"`
 	ExitCode int           `json:"exitCode"`
+	// Repro is the command for a finding's reproduce lines (Runner.Repro). Line is for reading: its
+	// arguments are not quoted.
+	Repro string `json:"-"`
 }
 
 // killDelay is how long a command gets to stop after SIGTERM before it and its children are
@@ -65,7 +68,7 @@ func (r *Runner) RunCapture(ctx context.Context, name string, args ...string) ([
 	if ctx.Err() != nil {
 		killGroup(cmd)
 	}
-	rec := Command{Line: r.HidePaths(Mask(name, args)), Duration: time.Since(start).Round(time.Millisecond)}
+	rec := Command{Line: r.HidePaths(Mask(name, args)), Repro: r.Repro(name, args...), Duration: time.Since(start).Round(time.Millisecond)}
 	if cmd.ProcessState != nil {
 		rec.ExitCode = cmd.ProcessState.ExitCode()
 	}
