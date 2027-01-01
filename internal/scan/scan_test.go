@@ -86,3 +86,20 @@ func TestFirstUpgradeRestartChecksumForms(t *testing.T) {
 		})
 	}
 }
+
+// A reproduce line is pasted into a shell, and an interactive zsh, the default shell on macOS, passes
+// "# HB-UV-003" on as two more arguments, which helmbulance refuses. The ID is in the impact instead.
+func TestReproduceLinesHaveNoShellComment(t *testing.T) {
+	const chart = "../../testdata/charts/scan-first-upgrade-restart"
+	res := firstUpgradeRestart(Options{Runner: &execx.Runner{}, Chart: chart})
+	if len(res.Findings) != 1 {
+		t.Fatalf("got %s, %q; want one finding", res.Verdict, res.Summary)
+	}
+	f := res.Findings[0]
+	if want := "helmbulance test " + chart + " --scenario upgrade-without-values"; len(f.Reproduce) != 1 || f.Reproduce[0] != want {
+		t.Errorf("reproduce = %q, want %q", f.Reproduce, want)
+	}
+	if !strings.Contains(f.Impact, "HB-UV-003") {
+		t.Errorf("impact does not name the finding that confirms it: %q", f.Impact)
+	}
+}
