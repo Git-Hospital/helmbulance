@@ -88,7 +88,7 @@ func TestReinstallKeptHook(t *testing.T) {
 		if res.Verdict != Fail || len(res.Findings) != 1 || res.Findings[0].ID != "HB-RI-004" {
 			t.Fatalf("hook with keep: %s %q %+v; want FAIL HB-RI-004", res.Verdict, res.Summary, res.Findings)
 		}
-		if repro := strings.Join(res.Findings[0].Reproduce, "\n"); strings.Contains(repro, "CLAIM") {
+		if repro := strings.Join(res.Findings[0].Reproduce, "\n"); strings.Contains(repro, "run marker") {
 			t.Errorf("a release with no volumes gets sentinel steps:\n%s", repro)
 		}
 	}

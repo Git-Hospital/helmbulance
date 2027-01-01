@@ -122,8 +122,16 @@ func TestReinstallInstallFailed(t *testing.T) {
 // The reproduce line runs the pod the scenario ran, requests and limits included: a namespace with
 // a ResourceQuota on them rejects a pod without (#124).
 func TestSentinelRepro(t *testing.T) {
-	got := strings.Join(sentinelRepro("write", "echo marker > /pvc/marker"), "\n")
-	for _, want := range []string{"# write", "kubectl -n hb-reinstall run marker", `"claimName":"CLAIM"`, "echo marker > /pvc/marker",
+	lines := sentinelRepro([]volume{{claim: "data-hb-reinstall-db-0"}, {claim: "read-only", state: "unwritable"}, {claim: "backup"}}, "echo marker > /pvc/marker")
+	if len(lines) != 2 || !strings.Contains(lines[1], `"claimName":"backup"`) {
+		t.Fatalf("sentinelRepro = %q, want one command per writable volume", lines)
+	}
+	// An interactive zsh runs a comment line as a command.
+	if strings.HasPrefix(lines[0], "#") {
+		t.Errorf("sentinelRepro starts with a comment: %q", lines[0])
+	}
+	got := lines[0]
+	for _, want := range []string{"kubectl -n hb-reinstall run marker", `"claimName":"data-hb-reinstall-db-0"`, "echo marker > /pvc/marker",
 		`"requests":{"cpu":"10m","memory":"16Mi"}`, `"limits":{"cpu":"100m","memory":"32Mi"}`, "--image " + sentinelImage + " "} {
 		if !strings.Contains(got, want) {
 			t.Errorf("sentinelRepro does not contain %q:\n%s", want, got)
