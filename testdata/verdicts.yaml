@@ -10,7 +10,6 @@
 # ID, and for an ID that is still listed here once a pair covers it.
 uncovered:
   HB-K8S-004: no fixture yet for an API server warning, other than a deprecation, about an object the chart creates
-  HB-RI-003: no fixture yet for a chart that does not install again after helm uninstall
 
 cases:
   # upgrade-without-values
@@ -313,6 +312,25 @@ cases:
     role: fixed
     command: test
     args: [testdata/charts/reinstall-cronjob-keeps-creds, --scenario, reinstall]
+    exit: 0
+    verdicts: {reinstall: PASS}
+
+  # An immutable Secret kept on uninstall: the next install takes it over, and the API server rejects
+  # the new password it renders (HB-RI-003). Its twin renders the value that is there.
+  - name: reinstall-immutable-regenerates
+    pair: reinstall-immutable-secret
+    role: defect
+    command: test
+    args: [testdata/charts/reinstall-immutable-regenerates, --scenario, reinstall]
+    exit: 1
+    verdicts: {reinstall: FAIL}
+    findings:
+      HB-RI-003: [hb-reinstall-db, immutable]
+  - name: reinstall-immutable-reuses
+    pair: reinstall-immutable-secret
+    role: fixed
+    command: test
+    args: [testdata/charts/reinstall-immutable-reuses, --scenario, reinstall]
     exit: 0
     verdicts: {reinstall: PASS}
 

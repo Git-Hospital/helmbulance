@@ -1,0 +1,5 @@
+apiVersion: v2
+name: reinstall-immutable-reuses
+description: "Helmbulance fixture. Fixed twin of reinstall-immutable-regenerates: the next install reads the kept Secret and renders the same values."
+type: application
+version: 0.1.0

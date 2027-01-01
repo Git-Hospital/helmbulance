@@ -1,0 +1,5 @@
+apiVersion: v2
+name: reinstall-immutable-regenerates
+description: "Helmbulance fixture. An immutable Secret kept on uninstall, rendered with a new password by the next install, so the chart installs only once; reinstall-immutable-reuses is its fixed twin."
+type: application
+version: 0.1.0
