@@ -1,0 +1,20 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ .Release.Name }}-etcd
+spec:
+  podSelector: {matchLabels: {app: {{ .Release.Name }}-etcd}}
+  policyTypes: [Ingress]
+  ingress:
+    - from: [{podSelector: {matchLabels: {app: {{ .Release.Name }}-web}}}]
+      ports: [{port: 2379}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ .Release.Name }}-web
+spec:
+  podSelector: {matchLabels: {app: {{ .Release.Name }}-web}}
+  policyTypes: [Ingress]
+  ingress:
+    - ports: [{port: 8080}]

@@ -11,8 +11,6 @@
 uncovered:
   HB-K8S-004: no fixture yet for an API server warning, other than a deprecation, about an object the chart creates
   HB-RI-003: no fixture yet for a chart that does not install again after helm uninstall
-  HB-NI-001: the defect/fixed pair of network-isolation is step 5 of #182, before it joins the default run
-  HB-NI-002: the defect/fixed pair of network-isolation is step 5 of #182, before it joins the default run
 
 cases:
   # upgrade-without-values
@@ -468,6 +466,27 @@ cases:
     args: [testdata/charts/unpullable-image, --scenario, upgrade-without-values, --timeout, 45s]
     exit: 3
     verdicts: {upgrade-without-values: INCONCLUSIVE}
+
+  # network-isolation, which only runs when it is named (#182). The chart bundles an etcd and has an
+  # admin port no Service exposes, both open to other namespaces; its twin closes them with
+  # NetworkPolicies. The Service's own port, 8080, is open in both and is not a finding.
+  - name: isolation-open
+    pair: network-isolation
+    role: defect
+    command: test
+    args: [testdata/charts/isolation-open, --scenario, network-isolation]
+    exit: 1
+    verdicts: {network-isolation: FAIL}
+    findings:
+      HB-NI-001: [hb-isolation-etcd, "2379"]
+      HB-NI-002: [hb-isolation-web, "9090"]
+  - name: isolation-policies
+    pair: network-isolation
+    role: fixed
+    command: test
+    args: [testdata/charts/isolation-policies, --scenario, network-isolation]
+    exit: 0
+    verdicts: {network-isolation: PASS}
 
   # Static scan: no cluster, seconds. --strict makes candidates exit 1.
   - name: scan-regenerates-secret
