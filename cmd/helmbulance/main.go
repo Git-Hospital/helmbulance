@@ -14,6 +14,7 @@ import (
 	"os/signal"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -400,20 +401,41 @@ func fileSecrets(files []string) []string {
 			if err != nil {
 				continue
 			}
-			// helm reads every document of a values file, so a later one can hold a password too
-			// (review of #122). A document that cannot be parsed ends the file; helm reports it.
-			dec := yaml.NewDecoder(bytes.NewReader(b))
-			for {
-				var doc yaml.Node
-				if dec.Decode(&doc) != nil {
-					break
-				}
-				out = secretScalars(&doc, "", out, 0, map[walked]bool{})
-			}
+			out = append(out, documentSecrets(b)...)
 		}
 	}
 	return out
 }
+
+// documentSecrets returns the secrets of every document in a values file: Helm 4 reads them all, so
+// a later one can hold a password too (review of #122). Helm 3 reads the first and ignores the rest,
+// even one that is not YAML, while yaml.v3 fails on the first document when the next one is broken.
+// After an error each document is therefore read on its own.
+func documentSecrets(b []byte) []string {
+	var out []string
+	dec := yaml.NewDecoder(bytes.NewReader(b))
+	for {
+		var doc yaml.Node
+		err := dec.Decode(&doc)
+		if errors.Is(err, io.EOF) {
+			return out
+		}
+		if err != nil {
+			break
+		}
+		out = secretScalars(&doc, "", out, 0, map[walked]bool{})
+	}
+	for _, part := range documentStart.Split(string(b), -1) {
+		var doc yaml.Node
+		if yaml.Unmarshal([]byte(part), &doc) == nil {
+			out = secretScalars(&doc, "", out, 0, map[walked]bool{})
+		}
+	}
+	return out
+}
+
+// documentStart matches the --- or ... line between two documents.
+var documentStart = regexp.MustCompile(`(?m)^(?:---|\.\.\.)(?:[ \t\r]|$)`)
 
 // walked is a node secretScalars went through, under the key it was under.
 type walked struct {

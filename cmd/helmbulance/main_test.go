@@ -985,6 +985,28 @@ replicas: {value: replica-count}
 	}
 }
 
+// Helm 3 reads the first document of a values file and ignores the rest, even when it is not YAML.
+// yaml.v3 fails on the first document then, which left its password readable in the report.
+func TestFileSecretsBeforeABrokenDocument(t *testing.T) {
+	for name, body := range map[string]string{
+		"unclosed quote": "password: FirstDoc-1a1a\n---\n\"oops: 1\n",
+		"text":           "---\npassword: FirstDoc-1a1a\n--- \nnot: a: map\n",
+		"CRLF":           "password: FirstDoc-1a1a\r\n---\r\n\toops: 1\r\n",
+		"after the end":  "password: FirstDoc-1a1a\n...\n%oops\n",
+		"in the middle":  "a: 1\n---\n\"oops: 1\n---\npassword: FirstDoc-1a1a\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			values := filepath.Join(t.TempDir(), "values.yaml")
+			if err := os.WriteFile(values, []byte(body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if got := fileSecrets([]string{values}); !slices.Contains(got, "FirstDoc-1a1a") {
+				t.Errorf("fileSecrets = %q, want the password", got)
+			}
+		})
+	}
+}
+
 // #170: env as a map, name to value, is the env list in another form. A value whose name marks
 // a secret is hidden; the rest, and maps with other names, stay readable.
 func TestFileSecretsEnvMap(t *testing.T) {
