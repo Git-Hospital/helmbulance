@@ -550,18 +550,19 @@ func transcriptRepro(env *Env, mark int) []string {
 
 // sentinelRepro returns the reproduction steps for a sentinel: for each volume, the pod the scenario
 // runs, mounting its claim. Every line is a command on its own: an interactive zsh, the default shell
-// on macOS, runs a "# note" line as a command and fails on it.
+// on macOS, runs a "# note" line as a command and fails on it. --attach and not -i, which would
+// read the lines pasted after it.
 func sentinelRepro(volumes []volume, cmd string) []string {
 	var lines []string
 	for _, v := range volumes {
-		if v.state == "unwritable" {
-			continue // the scenario could not write one there either
+		if v.state == "unwritable" || v.state == "unbound" {
+			continue // the scenario wrote none there either
 		}
 		overrides, err := kube.PVCPodOverrides("marker", sentinelImage, v.claim, cmd)
 		if err != nil {
 			return nil // a map of strings always encodes
 		}
-		lines = append(lines, `kubectl -n `+reinstallNamespace+` run marker --rm -i --restart Never --image `+sentinelImage+` --overrides '`+overrides+`'`)
+		lines = append(lines, `kubectl -n `+reinstallNamespace+` run marker --rm --attach --restart Never --image `+sentinelImage+` --overrides '`+overrides+`'`)
 	}
 	return lines
 }
