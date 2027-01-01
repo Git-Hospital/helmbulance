@@ -188,7 +188,7 @@ A run's deadline (`--run-timeout`), Ctrl-C or a SIGTERM to helmbulance (`kill`, 
 - Values are compared as keyed hashes, like every Secret comparison here. The server-side render prints Secrets in clear, so it is not a reproduce line.
 - Flux's helm-controller installs through the Helm SDK, where `lookup` works, so this is about tools that render with `helm template`.
 
-**`network-isolation`** (v0.1.x, opt-in: it runs only with `--scenario network-isolation` until its fixture pair is in, #182).
+**`network-isolation`** (v0.1.x, opt-in: it runs only with `--scenario network-isolation`. Its fixture pair is in the verdict table; it joins the default run once it has been tried on more real charts, #182).
 - **Canary:** first, in a namespace of its own, a deny-all policy must cut a client off from a server it reached. When it does not, the CNI enforces nothing and the scenario is `INCONCLUSIVE`.
 - **Treatment:** the release with its NetworkPolicies, once its pods have settled: every listening port is tried from a pod in another namespace. **Control:** the ports that stayed closed, tried again with the NetworkPolicies deleted. One that opens then was closed by a policy when one selects its pod for ingress; when none does, it is as reachable as one that opened at once. One that stays closed is named in the summary and not credited to them. No values key is needed. The control runs last, so the policies are not put back.
 - **`INCONCLUSIVE`:** a pod whose ports could not be read or that is not ready, unless another port already gave a finding; a release where nothing opened even without the policies; and a port that stayed closed without a policy to close it, when it would be a finding if open.
