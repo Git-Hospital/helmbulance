@@ -822,7 +822,7 @@ cases:
     exit: 1
     verdicts: {"k8s-{k8s}": FAIL}
     findings:
-      HB-K8S-004: [fractional byte value]
+      HB-K8S-004: ["resources.requests[memory]", fractional byte value]
   - name: matrix-memory-mebibytes
     pair: memory-unit
     role: fixed
