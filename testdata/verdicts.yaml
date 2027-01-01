@@ -8,8 +8,7 @@
 
 # Finding IDs the source can emit that no pair covers yet. The check fails for any other uncovered
 # ID, and for an ID that is still listed here once a pair covers it.
-uncovered:
-  HB-K8S-004: no fixture yet for an API server warning, other than a deprecation, about an object the chart creates
+uncovered: {}
 
 cases:
   # upgrade-without-values
@@ -810,6 +809,25 @@ cases:
     role: fixed
     command: matrix
     args: [testdata/charts/current-api]
+    exit: 0
+    verdicts: {"k8s-{k8s}": PASS}
+
+  # A memory request of 64m, milli instead of Mi: accepted with a warning that is not about a
+  # deprecated API (HB-K8S-004).
+  - name: matrix-memory-millibytes
+    pair: memory-unit
+    role: defect
+    command: matrix
+    args: [testdata/charts/memory-millibytes]
+    exit: 1
+    verdicts: {"k8s-{k8s}": FAIL}
+    findings:
+      HB-K8S-004: [fractional byte value]
+  - name: matrix-memory-mebibytes
+    pair: memory-unit
+    role: fixed
+    command: matrix
+    args: [testdata/charts/memory-mebibytes]
     exit: 0
     verdicts: {"k8s-{k8s}": PASS}
 

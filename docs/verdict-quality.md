@@ -81,7 +81,7 @@ It is a report and not a gate: the job has no threshold and is not a required ch
 
 ## What this does not show
 
-- **One finding ID has no pair yet**: `HB-K8S-004`. Nothing checks it. It is listed under `uncovered` in the table, and `go test ./tools/verdicts` keeps that list current.
+- **Every finding ID has a pair, but one pair is one shape of the defect.** `HB-K8S-004` stands for every API server warning that is not about a deprecated API, and its pair shows one of them. A new ID without a pair fails `go test ./tools/verdicts` until it is listed under `uncovered` with the reason.
 - **The fixture charts are small and written by us.** They show that an oracle tells one defect from its fix. They do not show how often it is right on real charts.
 - **The table is only as right as the people who wrote it.** A wrong expectation makes a wrong verdict look checked.
 - **Evidence is checked for what it must contain, not for what it must not.** A defect case whose finding also lists an object that is fine still passes.
