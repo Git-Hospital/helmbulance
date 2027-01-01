@@ -949,6 +949,42 @@ tolerations:
 	}
 }
 
+// adminPassword: {value: …} holds the credential one level down, beside the other ways to give it.
+// Its other keys are settings, and a value under a key that is no credential stays readable.
+func TestFileSecretsValueUnderACredentialKey(t *testing.T) {
+	values := filepath.Join(t.TempDir(), "values.yaml")
+	if err := os.WriteFile(values, []byte(`
+adminPassword:
+  value: AdminPw-1a1a
+  existingSecret: admin-secret-name
+  length: 32-characters
+auth:
+  apiKey: {plainText: ApiKey-2b2b}
+  token:
+    plain: PlainToken-3c3c
+    valueFrom: {secretKeyRef: {name: token-secret-name, key: token-key-name}}
+anchored: &pw {value: AliasPw-4d4d}
+rootPassword: *pw
+existingSecret: {value: existing-secret-name}
+passwordSecretRef: {value: ref-secret-name}
+replicas: {value: replica-count}
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got := fileSecrets([]string{values})
+	for _, want := range []string{"AdminPw-1a1a", "ApiKey-2b2b", "PlainToken-3c3c", "AliasPw-4d4d"} {
+		if !slices.Contains(got, want) {
+			t.Errorf("fileSecrets is missing %q: %q", want, got)
+		}
+	}
+	for _, not := range []string{"admin-secret-name", "32-characters", "token-secret-name", "token-key-name",
+		"existing-secret-name", "ref-secret-name", "replica-count"} {
+		if slices.Contains(got, not) {
+			t.Errorf("fileSecrets hides %q, which is no credential: %q", not, got)
+		}
+	}
+}
+
 // #170: env as a map, name to value, is the env list in another form. A value whose name marks
 // a secret is hidden; the rest, and maps with other names, stay readable.
 func TestFileSecretsEnvMap(t *testing.T) {

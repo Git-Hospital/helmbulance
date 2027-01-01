@@ -382,12 +382,13 @@ func setSecrets(runner *execx.Runner, sets, files []string) {
 // chart's fail message and Kubernetes "Invalid value" errors. The leaf's own key counts
 // (db.password, users[].token, tls.key, apiKey), and so do an env item {name: DB_PASSWORD,
 // value: …}, an env map {DB_PASSWORD: …}, a plural credential map {passwords: {alice: …}} or
-// {apiKeys: {stripe: …}} and envRenderSecret. A singular parent such as auth or passwordUpdateJob does not, and keys that name
-// a Secret or a key in one (existingSecret, secretName, secretKeys.*, userPasswordKey) are not
-// secrets. Other values stay readable in error text (image names, hosts, user names). The file is
-// read as YAML nodes, so a repeated key or a non-string key does not hide the rest of it, as it
-// would with yaml.Unmarshal into a map; a file that cannot be read or parsed is skipped, and helm
-// reports it. -f takes a comma list too.
+// {apiKeys: {stripe: …}}, adminPassword: {value: …} and envRenderSecret. Other keys under a singular
+// parent such as auth or passwordUpdateJob do not, and keys that name a Secret or a key in one
+// (existingSecret, secretName, secretKeys.*, userPasswordKey) are not secrets. Other values stay
+// readable in error text (image names, hosts, user names). The file is read as YAML nodes, so a
+// repeated key or a non-string key does not hide the rest of it, as it would with yaml.Unmarshal
+// into a map; a file that cannot be read or parsed is skipped, and helm reports it. -f takes a
+// comma list too.
 func fileSecrets(files []string) []string {
 	var out []string
 	for _, arg := range files {
@@ -465,6 +466,9 @@ func secretScalars(n *yaml.Node, parent string, out []string, depth int, seen ma
 		if p, ok := strings.CutSuffix(parent, "[]"); ok {
 			credItem, keyItem = credentialCollection(p), keyCollection(p)
 		}
+		// adminPassword: {value: …} gives the credential beside other ways to set it (existingSecret,
+		// valueFrom). Only the keys that say "this is the value" count; the rest are settings.
+		inCredential := !credMap && secretKey(parent)
 		// grafana's envRenderSecret: {NAME: value} is rendered into a Secret, so every value is one.
 		allSecret := strings.EqualFold(parent, "envRenderSecret")
 		entries := mappingEntries(n)
@@ -484,6 +488,7 @@ func secretScalars(n *yaml.Node, parent string, out []string, depth int, seen ma
 			secret := secretKey(k.Value) || tlsKey(parent, k.Value)
 			switch {
 			case v.Kind == yaml.ScalarNode && (secret || allSecret || (envSecret && k.Value == "value") ||
+				(inCredential && literalKeys[strings.ToLower(k.Value)]) ||
 				(envMap && envSecretName(k.Value)) || (credMap && !credentialReference(k.Value)) ||
 				(credItem && strings.EqualFold(k.Value, "value")) || (keyItem && strings.EqualFold(k.Value, "key"))):
 				out = append(out, scalarForms(v)...)
@@ -572,6 +577,10 @@ func referenceKey(key string) bool {
 	}
 	return false
 }
+
+// literalKeys are the keys under a credential key that hold the credential itself, as in
+// adminPassword: {value: …, existingSecret: …}.
+var literalKeys = map[string]bool{"value": true, "plain": true, "plaintext": true}
 
 // maxValuesDepth bounds how deep secretScalars follows a values file; real ones stay far below it.
 const maxValuesDepth = 1000
