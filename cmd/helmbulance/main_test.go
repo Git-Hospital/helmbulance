@@ -912,6 +912,43 @@ passwordUpdateJob:
 	}
 }
 
+// apiKeys and the other plural key names hold keys by name, as passwords does. In a list item, key is
+// the key itself unless the item names a Secret it is in.
+func TestFileSecretsMapOfKeys(t *testing.T) {
+	values := filepath.Join(t.TempDir(), "values.yaml")
+	if err := os.WriteFile(values, []byte(`
+apiKeys:
+  stripe: StripeKey-1a1a
+  team: {sendgrid: SendgridKey-2b2b}
+  existingSecret: api-keys-secret-name
+signing_keys: {current: SigningKey-3c3c}
+app:
+  apiKeys:
+    - name: ci-key-name
+      key: ListedKey-4d4d
+    - {secretName: listed-secret-name, key: listed-key-name}
+    - ScalarKey-5e5e
+auth:
+  secretKeys: {adminPasswordKey: admin-password-entry, apiKeys: api-keys-entry}
+tolerations:
+  - key: node-role-name
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got := fileSecrets([]string{values})
+	for _, want := range []string{"StripeKey-1a1a", "SendgridKey-2b2b", "SigningKey-3c3c", "ListedKey-4d4d", "ScalarKey-5e5e"} {
+		if !slices.Contains(got, want) {
+			t.Errorf("fileSecrets is missing %q: %q", want, got)
+		}
+	}
+	for _, not := range []string{"api-keys-secret-name", "ci-key-name", "listed-secret-name", "listed-key-name",
+		"admin-password-entry", "api-keys-entry", "node-role-name"} {
+		if slices.Contains(got, not) {
+			t.Errorf("fileSecrets hides %q, which is no credential: %q", not, got)
+		}
+	}
+}
+
 // #170: env as a map, name to value, is the env list in another form. A value whose name marks
 // a secret is hidden; the rest, and maps with other names, stay readable.
 func TestFileSecretsEnvMap(t *testing.T) {

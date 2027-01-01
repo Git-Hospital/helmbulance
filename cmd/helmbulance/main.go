@@ -381,8 +381,8 @@ func setSecrets(runner *execx.Runner, sets, files []string) {
 // material, so they are redacted like --set values: helm quotes values back in schema errors, a
 // chart's fail message and Kubernetes "Invalid value" errors. The leaf's own key counts
 // (db.password, users[].token, tls.key, apiKey), and so do an env item {name: DB_PASSWORD,
-// value: …}, an env map {DB_PASSWORD: …}, a plural credential map {passwords: {alice: …}} and
-// envRenderSecret. A singular parent such as auth or passwordUpdateJob does not, and keys that name
+// value: …}, an env map {DB_PASSWORD: …}, a plural credential map {passwords: {alice: …}} or
+// {apiKeys: {stripe: …}} and envRenderSecret. A singular parent such as auth or passwordUpdateJob does not, and keys that name
 // a Secret or a key in one (existingSecret, secretName, secretKeys.*, userPasswordKey) are not
 // secrets. Other values stay readable in error text (image names, hosts, user names). The file is
 // read as YAML nodes, so a repeated key or a non-string key does not hide the rest of it, as it
@@ -460,9 +460,10 @@ func secretScalars(n *yaml.Node, parent string, out []string, depth int, seen ma
 		credMap := credentialCollection(parent)
 		// An item of tokens: [{name: …, host: …, value: …}] is read like an env item: value, password
 		// and token are hidden, name and host stay readable (#199).
-		credItem := false
+		// In apiKeys: [{name: ci, key: …}] key is the API key itself, unless the item names a Secret.
+		credItem, keyItem := false, false
 		if p, ok := strings.CutSuffix(parent, "[]"); ok {
-			credItem = credentialCollection(p)
+			credItem, keyItem = credentialCollection(p), keyCollection(p)
 		}
 		// grafana's envRenderSecret: {NAME: value} is rendered into a Secret, so every value is one.
 		allSecret := strings.EqualFold(parent, "envRenderSecret")
@@ -474,6 +475,9 @@ func secretScalars(n *yaml.Node, parent string, out []string, depth int, seen ma
 			if e.key.Value == "name" && e.value.Kind == yaml.ScalarNode && envSecretName(e.value.Value) {
 				envSecret = true
 			}
+			if k := e.key.Value; k != "name" && k != "key" && referenceKey(k) {
+				keyItem = false
+			}
 		}
 		for _, e := range entries {
 			k, v := e.key, e.value
@@ -481,7 +485,7 @@ func secretScalars(n *yaml.Node, parent string, out []string, depth int, seen ma
 			switch {
 			case v.Kind == yaml.ScalarNode && (secret || allSecret || (envSecret && k.Value == "value") ||
 				(envMap && envSecretName(k.Value)) || (credMap && !credentialReference(k.Value)) ||
-				(credItem && strings.EqualFold(k.Value, "value"))):
+				(credItem && strings.EqualFold(k.Value, "value")) || (keyItem && strings.EqualFold(k.Value, "key"))):
 				out = append(out, scalarForms(v)...)
 				continue
 			case v.Kind == yaml.SequenceNode && (secret || (credMap && !credentialReference(k.Value))):
@@ -594,12 +598,26 @@ func tlsKey(parent, key string) bool {
 }
 
 // credentialCollection reports whether a values key holds credentials by name, as
-// auth.passwords: {alice: …} and tokens: {ci: …} do. Only a plural key counts: a singular one is
+// auth.passwords: {alice: …}, tokens: {ci: …} and apiKeys: {stripe: …} do. Only a plural key counts: a singular one is
 // a settings block (passwordUpdateJob: {…}, secret: {existingSecret: …, userKey: password}), whose
 // credentials are found by their own keys.
 func credentialCollection(key string) bool {
+	if keyCollection(key) {
+		return true
+	}
 	k := strings.ToLower(key)
 	return secretKey(key) && (strings.HasSuffix(k, "passwords") || strings.HasSuffix(k, "tokens"))
+}
+
+// keyCollections are the plural names of values keys that hold keys by name, compared without _
+// and -. secretKeys is not one: it maps keys to the names of keys in a Secret (referenceKey).
+var keyCollections = map[string]bool{
+	"apikeys": true, "accesskeys": true, "privatekeys": true, "signingkeys": true, "encryptionkeys": true, "masterkeys": true,
+}
+
+// keyCollection reports whether a values key holds keys by name, as apiKeys: {stripe: …} does.
+func keyCollection(key string) bool {
+	return keyCollections[strings.NewReplacer("_", "", "-", "").Replace(strings.ToLower(key))]
 }
 
 // credentialReference reports whether a key in a credential map names a Secret or a key in one
