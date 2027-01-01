@@ -490,7 +490,7 @@ func secretScalars(n *yaml.Node, parent string, out []string, depth int, seen ma
 		}
 		// adminPassword: {value: …} gives the credential beside other ways to set it (existingSecret,
 		// valueFrom). Only the keys that say "this is the value" count; the rest are settings.
-		inCredential := !credMap && secretKey(parent)
+		inCredential := secretKey(parent)
 		// grafana's envRenderSecret: {NAME: value} is rendered into a Secret, so every value is one.
 		allSecret := strings.EqualFold(parent, "envRenderSecret")
 		entries := mappingEntries(n)
@@ -501,7 +501,7 @@ func secretScalars(n *yaml.Node, parent string, out []string, depth int, seen ma
 			if e.key.Value == "name" && e.value.Kind == yaml.ScalarNode && envSecretName(e.value.Value) {
 				envSecret = true
 			}
-			if k := e.key.Value; k != "name" && k != "key" && referenceKey(k) {
+			if namesSecret(e.key.Value) && (e.value.Kind != yaml.ScalarNode || e.value.Value != "") {
 				keyItem = false
 			}
 		}
@@ -600,6 +600,14 @@ func referenceKey(key string) bool {
 	return false
 }
 
+// namesSecret reports whether a key names a Secret, so that a key beside it is the name of an entry
+// in that Secret: secretName, existingSecret, secretRef. Narrower than referenceKey, which also takes
+// username, displayName and path, the settings of a key that is given in place.
+func namesSecret(key string) bool {
+	k := strings.ToLower(key)
+	return strings.HasPrefix(k, "existing") || strings.HasSuffix(k, "ref") || (strings.Contains(k, "secret") && strings.HasSuffix(k, "name"))
+}
+
 // literalKeys are the keys under a credential key that hold the credential itself, as in
 // adminPassword: {value: …, existingSecret: …}.
 var literalKeys = map[string]bool{"value": true, "plain": true, "plaintext": true}
@@ -629,9 +637,9 @@ func tlsKey(parent, key string) bool {
 }
 
 // credentialCollection reports whether a values key holds credentials by name, as
-// auth.passwords: {alice: …}, tokens: {ci: …} and apiKeys: {stripe: …} do. Only a plural key counts: a singular one is
-// a settings block (passwordUpdateJob: {…}, secret: {existingSecret: …, userKey: password}), whose
-// credentials are found by their own keys.
+// auth.passwords: {alice: …}, tokens: {ci: …} and apiKeys: {stripe: …} do. Only a plural key counts:
+// a singular one is a settings block (passwordUpdateJob: {…}, secret: {existingSecret: …,
+// userKey: password}), whose credentials are found by their own keys.
 func credentialCollection(key string) bool {
 	if keyCollection(key) {
 		return true
@@ -640,15 +648,18 @@ func credentialCollection(key string) bool {
 	return secretKey(key) && (strings.HasSuffix(k, "passwords") || strings.HasSuffix(k, "tokens"))
 }
 
-// keyCollections are the plural names of values keys that hold keys by name, compared without _
-// and -. secretKeys is not one: it maps keys to the names of keys in a Secret (referenceKey).
-var keyCollections = map[string]bool{
-	"apikeys": true, "accesskeys": true, "privatekeys": true, "signingkeys": true, "encryptionkeys": true, "masterkeys": true,
+// keyCollections end the names of values keys that hold keys by name, compared without _ and -:
+// apiKeys and openaiApiKeys, accessKeys and s3SecretAccessKeys. secretKeys ends in none of them: it
+// maps keys to the names of keys in a Secret (referenceKey).
+var keyCollections = []string{
+	"apikeys", "accesskeys", "privatekeys", "signingkeys", "encryptionkeys", "masterkeys",
+	"fernetkeys", "accountkeys", "sharedkeys", "hmackeys", "sessionkeys", "licensekeys",
 }
 
 // keyCollection reports whether a values key holds keys by name, as apiKeys: {stripe: …} does.
 func keyCollection(key string) bool {
-	return keyCollections[strings.NewReplacer("_", "", "-", "").Replace(strings.ToLower(key))]
+	k := strings.NewReplacer("_", "", "-", "").Replace(strings.ToLower(key))
+	return slices.ContainsFunc(keyCollections, func(suffix string) bool { return strings.HasSuffix(k, suffix) })
 }
 
 // credentialReference reports whether a key in a credential map names a Secret or a key in one

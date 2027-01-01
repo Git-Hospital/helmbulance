@@ -927,7 +927,13 @@ app:
     - name: ci-key-name
       key: ListedKey-4d4d
     - {secretName: listed-secret-name, key: listed-key-name}
+    - {secretRef: {name: listed-ref-name}, key: listed-ref-key}
+    - {username: listed-user-name, path: /listed-path, key: ListedKey-6f6f}
+    - {displayName: listed-display-name, existingSecret: "", key: ListedKey-7a7a}
     - ScalarKey-5e5e
+openaiApiKeys: {team: PrefixedKey-8b8b}
+s3_secret_access_keys: [{name: prefixed-key-name, key: PrefixedKey-9c9c}]
+licenseKeys: {prod: LicenseKey-1d1d}
 auth:
   secretKeys: {adminPasswordKey: admin-password-entry, apiKeys: api-keys-entry}
 tolerations:
@@ -936,12 +942,14 @@ tolerations:
 		t.Fatal(err)
 	}
 	got := fileSecrets([]string{values})
-	for _, want := range []string{"StripeKey-1a1a", "SendgridKey-2b2b", "SigningKey-3c3c", "ListedKey-4d4d", "ScalarKey-5e5e"} {
+	for _, want := range []string{"StripeKey-1a1a", "SendgridKey-2b2b", "SigningKey-3c3c", "ListedKey-4d4d", "ScalarKey-5e5e",
+		"ListedKey-6f6f", "ListedKey-7a7a", "PrefixedKey-8b8b", "PrefixedKey-9c9c", "LicenseKey-1d1d"} {
 		if !slices.Contains(got, want) {
 			t.Errorf("fileSecrets is missing %q: %q", want, got)
 		}
 	}
 	for _, not := range []string{"api-keys-secret-name", "ci-key-name", "listed-secret-name", "listed-key-name",
+		"listed-ref-name", "listed-ref-key", "listed-user-name", "/listed-path", "listed-display-name", "prefixed-key-name",
 		"admin-password-entry", "api-keys-entry", "node-role-name"} {
 		if slices.Contains(got, not) {
 			t.Errorf("fileSecrets hides %q, which is no credential: %q", not, got)
@@ -994,6 +1002,7 @@ func TestFileSecretsBeforeABrokenDocument(t *testing.T) {
 		"CRLF":           "password: FirstDoc-1a1a\r\n---\r\n\toops: 1\r\n",
 		"after the end":  "password: FirstDoc-1a1a\n...\n%oops\n",
 		"in the middle":  "a: 1\n---\n\"oops: 1\n---\npassword: FirstDoc-1a1a\n",
+		"inside a line":  "note: 'a --- b'\npassword: FirstDoc-1a1a\n---\n\"oops: 1\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			values := filepath.Join(t.TempDir(), "values.yaml")
