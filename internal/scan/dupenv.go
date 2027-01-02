@@ -47,10 +47,11 @@ func duplicateEnv(ctx context.Context, o Options) (res scenario.Result) {
 		Evidence: evidence,
 		Impact: "Helm 4 applies server-side and rejects the install or upgrade with `duplicate entries " +
 			"for key`. Helm 3 deploys with a warning that one definition may be dropped on apply, so which " +
-			"value the container gets depends on how the release is applied.",
+			"value the container gets depends on how the release is applied. The command below fails with Helm 4 " +
+			"and only warns with Helm 3.",
 		Fix: "Render each variable once: when values set a variable the chart also sets, leave the chart's " +
 			"entry out, or merge both sources into one map before rendering.",
-		Reproduce: []string{installLine(o) + "   # with Helm 4"},
+		Reproduce: []string{installLine(o)},
 	}}
 	return res
 }

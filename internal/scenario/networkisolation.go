@@ -304,7 +304,7 @@ func isolationRepro(installLine, ns string) []string {
 	return []string{
 		installLine,
 		"kubectl --kubeconfig $KUBECONFIG --namespace " + ns + " get pods -o wide",
-		"POD_IP= PORT= # from the pod list and the evidence",
+		"POD_IP=ip-from-the-pod-list PORT=port-from-the-evidence",
 		"kubectl --kubeconfig $KUBECONFIG --namespace default run hb-probe --rm --attach --restart Never --image " + busyboxImage +
 			` --command -- sh -c "if nc -w 2 $POD_IP $PORT </dev/null; then echo open; else echo closed; fi"`,
 	}

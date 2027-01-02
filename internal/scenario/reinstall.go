@@ -90,14 +90,11 @@ func (s Reinstall) Run(ctx context.Context, env *Env) (res Result) {
 		fmt.Fprintf(env.Log, "could not list the Secrets left after the uninstall: %v\n", secrets.keptErr)
 	}
 	secondInstall := env.Helm.Install(ctx, release, ns, env.Chart, env.Values)
-	// The sentinel steps only mean something with a volume to write to (#43 review item 6).
-	if len(volumes) > 0 {
-		repro = concat(repro, sentinelRepro("write a marker into each volume before the uninstall", "echo marker > /pvc/marker")...)
-	}
+	// Write a marker into each volume before the uninstall, and read it back after the reinstall. A
+	// release with no volumes gets no such steps (#43 review item 6).
+	repro = concat(repro, sentinelRepro(volumes, "echo marker > /pvc/marker")...)
 	repro = concat(repro, transcriptRepro(env, mark)...)
-	if len(volumes) > 0 {
-		repro = concat(repro, sentinelRepro("read it back after the reinstall", "cat /pvc/marker")...)
-	}
+	repro = concat(repro, sentinelRepro(volumes, "cat /pvc/marker")...)
 	ran := firstInstall == nil
 	if secondInstall != nil {
 		// A `helm install --wait` that timed out still applied the release; its pods just never
@@ -551,15 +548,21 @@ func transcriptRepro(env *Env, mark int) []string {
 	return lines
 }
 
-// sentinelRepro is the reproduction step for a sentinel: the pod the scenario runs, mounting the
-// claim. The claim is named per volume in the evidence.
-func sentinelRepro(why, cmd string) []string {
-	overrides, err := kube.PVCPodOverrides("marker", sentinelImage, "CLAIM", cmd)
-	if err != nil {
-		return nil // a fixed map of strings always encodes
+// sentinelRepro returns the reproduction steps for a sentinel: for each volume, the pod the scenario
+// runs, mounting its claim. Every line is a command on its own: an interactive zsh, the default shell
+// on macOS, runs a "# note" line as a command and fails on it. --attach and not -i, which would
+// read the lines pasted after it.
+func sentinelRepro(volumes []volume, cmd string) []string {
+	var lines []string
+	for _, v := range volumes {
+		if v.state == "unwritable" || v.state == "unbound" {
+			continue // the scenario wrote none there either
+		}
+		overrides, err := kube.PVCPodOverrides("marker", sentinelImage, v.claim, cmd)
+		if err != nil {
+			return nil // a map of strings always encodes
+		}
+		lines = append(lines, `kubectl -n `+reinstallNamespace+` run marker --rm --attach --restart Never --image `+sentinelImage+` --overrides '`+overrides+`'`)
 	}
-	return []string{
-		"# " + why + " (replace CLAIM with each claim named above):",
-		`kubectl -n ` + reinstallNamespace + ` run marker --rm -i --restart Never --image ` + sentinelImage + ` --overrides '` + overrides + `'`,
-	}
+	return lines
 }

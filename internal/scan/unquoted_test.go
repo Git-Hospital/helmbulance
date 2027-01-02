@@ -4,7 +4,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"strings"
 	"testing"
 
 	"github.com/Git-Hospital/helmbulance/internal/execx"
@@ -67,7 +66,7 @@ esac
 	if len(res.Findings) != 1 {
 		t.Fatalf("got %s, %q; want one finding", res.Verdict, res.Summary)
 	}
-	if got, want := res.Findings[0].Reproduce[0], `helm install hb 'my chart' --set 'x$(touch pwned)=1'`; !strings.HasPrefix(got, want+" ") {
+	if got, want := res.Findings[0].Reproduce[0], `helm install hb 'my chart' --set 'x$(touch pwned)=1'`; got != want {
 		t.Errorf("reproduce line:\n got %s\nwant %s", got, want)
 	}
 }
