@@ -1,0 +1,5 @@
+apiVersion: v2
+name: memory-mebibytes
+description: "Helmbulance fixture. Fixed twin of memory-millibytes: the request is 64Mi."
+type: application
+version: 0.1.0

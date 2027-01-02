@@ -1,0 +1,5 @@
+apiVersion: v2
+name: isolation-policies
+description: "Helmbulance fixture. Fixed twin of isolation-open: NetworkPolicies admit only the app to etcd and only the Service's port to the app."
+type: application
+version: 0.1.0

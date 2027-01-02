@@ -1,0 +1,5 @@
+apiVersion: v2
+name: isolation-open
+description: "Helmbulance fixture. Bundles an etcd and an admin port no Service exposes, with no NetworkPolicy; isolation-policies is its fixed twin."
+type: application
+version: 0.1.0

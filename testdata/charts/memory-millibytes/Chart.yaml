@@ -1,0 +1,5 @@
+apiVersion: v2
+name: memory-millibytes
+description: "Helmbulance fixture. Asks for 64m of memory, which is 0.064 bytes: the API server warns and the pod runs without a real request; memory-mebibytes is its fixed twin."
+type: application
+version: 0.1.0
