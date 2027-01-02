@@ -912,6 +912,110 @@ passwordUpdateJob:
 	}
 }
 
+// apiKeys and the other plural key names hold keys by name, as passwords does. In a list item, key is
+// the key itself unless the item names a Secret it is in.
+func TestFileSecretsMapOfKeys(t *testing.T) {
+	values := filepath.Join(t.TempDir(), "values.yaml")
+	if err := os.WriteFile(values, []byte(`
+apiKeys:
+  stripe: StripeKey-1a1a
+  team: {sendgrid: SendgridKey-2b2b}
+  existingSecret: api-keys-secret-name
+signing_keys: {current: SigningKey-3c3c}
+app:
+  apiKeys:
+    - name: ci-key-name
+      key: ListedKey-4d4d
+    - {secretName: listed-secret-name, key: listed-key-name}
+    - {secretRef: {name: listed-ref-name}, key: listed-ref-key}
+    - {username: listed-user-name, path: /listed-path, key: ListedKey-6f6f}
+    - {displayName: listed-display-name, existingSecret: "", key: ListedKey-7a7a}
+    - ScalarKey-5e5e
+openaiApiKeys: {team: PrefixedKey-8b8b}
+s3_secret_access_keys: [{name: prefixed-key-name, key: PrefixedKey-9c9c}]
+licenseKeys: {prod: LicenseKey-1d1d}
+auth:
+  secretKeys: {adminPasswordKey: admin-password-entry, apiKeys: api-keys-entry}
+tolerations:
+  - key: node-role-name
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got := fileSecrets([]string{values})
+	for _, want := range []string{"StripeKey-1a1a", "SendgridKey-2b2b", "SigningKey-3c3c", "ListedKey-4d4d", "ScalarKey-5e5e",
+		"ListedKey-6f6f", "ListedKey-7a7a", "PrefixedKey-8b8b", "PrefixedKey-9c9c", "LicenseKey-1d1d"} {
+		if !slices.Contains(got, want) {
+			t.Errorf("fileSecrets is missing %q: %q", want, got)
+		}
+	}
+	for _, not := range []string{"api-keys-secret-name", "ci-key-name", "listed-secret-name", "listed-key-name",
+		"listed-ref-name", "listed-ref-key", "listed-user-name", "/listed-path", "listed-display-name", "prefixed-key-name",
+		"admin-password-entry", "api-keys-entry", "node-role-name"} {
+		if slices.Contains(got, not) {
+			t.Errorf("fileSecrets hides %q, which is no credential: %q", not, got)
+		}
+	}
+}
+
+// adminPassword: {value: …} holds the credential one level down, beside the other ways to give it.
+// Its other keys are settings, and a value under a key that is no credential stays readable.
+func TestFileSecretsValueUnderACredentialKey(t *testing.T) {
+	values := filepath.Join(t.TempDir(), "values.yaml")
+	if err := os.WriteFile(values, []byte(`
+adminPassword:
+  value: AdminPw-1a1a
+  existingSecret: admin-secret-name
+  length: 32-characters
+auth:
+  apiKey: {plainText: ApiKey-2b2b}
+  token:
+    plain: PlainToken-3c3c
+    valueFrom: {secretKeyRef: {name: token-secret-name, key: token-key-name}}
+anchored: &pw {value: AliasPw-4d4d}
+rootPassword: *pw
+existingSecret: {value: existing-secret-name}
+passwordSecretRef: {value: ref-secret-name}
+replicas: {value: replica-count}
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got := fileSecrets([]string{values})
+	for _, want := range []string{"AdminPw-1a1a", "ApiKey-2b2b", "PlainToken-3c3c", "AliasPw-4d4d"} {
+		if !slices.Contains(got, want) {
+			t.Errorf("fileSecrets is missing %q: %q", want, got)
+		}
+	}
+	for _, not := range []string{"admin-secret-name", "32-characters", "token-secret-name", "token-key-name",
+		"existing-secret-name", "ref-secret-name", "replica-count"} {
+		if slices.Contains(got, not) {
+			t.Errorf("fileSecrets hides %q, which is no credential: %q", not, got)
+		}
+	}
+}
+
+// Helm 3 reads the first document of a values file and ignores the rest, even when it is not YAML.
+// yaml.v3 fails on the first document then, which left its password readable in the report.
+func TestFileSecretsBeforeABrokenDocument(t *testing.T) {
+	for name, body := range map[string]string{
+		"unclosed quote": "password: FirstDoc-1a1a\n---\n\"oops: 1\n",
+		"text":           "---\npassword: FirstDoc-1a1a\n--- \nnot: a: map\n",
+		"CRLF":           "password: FirstDoc-1a1a\r\n---\r\n\toops: 1\r\n",
+		"after the end":  "password: FirstDoc-1a1a\n...\n%oops\n",
+		"in the middle":  "a: 1\n---\n\"oops: 1\n---\npassword: FirstDoc-1a1a\n",
+		"inside a line":  "note: 'a --- b'\npassword: FirstDoc-1a1a\n---\n\"oops: 1\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			values := filepath.Join(t.TempDir(), "values.yaml")
+			if err := os.WriteFile(values, []byte(body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if got := fileSecrets([]string{values}); !slices.Contains(got, "FirstDoc-1a1a") {
+				t.Errorf("fileSecrets = %q, want the password", got)
+			}
+		})
+	}
+}
+
 // #170: env as a map, name to value, is the env list in another form. A value whose name marks
 // a secret is hidden; the rest, and maps with other names, stay readable.
 func TestFileSecretsEnvMap(t *testing.T) {

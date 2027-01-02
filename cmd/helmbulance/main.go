@@ -14,6 +14,7 @@ import (
 	"os/signal"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -381,13 +382,14 @@ func setSecrets(runner *execx.Runner, sets, files []string) {
 // material, so they are redacted like --set values: helm quotes values back in schema errors, a
 // chart's fail message and Kubernetes "Invalid value" errors. The leaf's own key counts
 // (db.password, users[].token, tls.key, apiKey), and so do an env item {name: DB_PASSWORD,
-// value: …}, an env map {DB_PASSWORD: …}, a plural credential map {passwords: {alice: …}} and
-// envRenderSecret. A singular parent such as auth or passwordUpdateJob does not, and keys that name
-// a Secret or a key in one (existingSecret, secretName, secretKeys.*, userPasswordKey) are not
-// secrets. Other values stay readable in error text (image names, hosts, user names). The file is
-// read as YAML nodes, so a repeated key or a non-string key does not hide the rest of it, as it
-// would with yaml.Unmarshal into a map; a file that cannot be read or parsed is skipped, and helm
-// reports it. -f takes a comma list too.
+// value: …}, an env map {DB_PASSWORD: …}, a plural credential map {passwords: {alice: …}} or
+// {apiKeys: {stripe: …}}, adminPassword: {value: …} and envRenderSecret. Other keys under a singular
+// parent such as auth or passwordUpdateJob do not, and keys that name a Secret or a key in one
+// (existingSecret, secretName, secretKeys.*, userPasswordKey) are not secrets. Other values stay
+// readable in error text (image names, hosts, user names). The file is read as YAML nodes, so a
+// repeated key or a non-string key does not hide the rest of it, as it would with yaml.Unmarshal
+// into a map; a file that cannot be read or parsed is skipped, and helm reports it. -f takes a
+// comma list too.
 func fileSecrets(files []string) []string {
 	var out []string
 	for _, arg := range files {
@@ -399,20 +401,41 @@ func fileSecrets(files []string) []string {
 			if err != nil {
 				continue
 			}
-			// helm reads every document of a values file, so a later one can hold a password too
-			// (review of #122). A document that cannot be parsed ends the file; helm reports it.
-			dec := yaml.NewDecoder(bytes.NewReader(b))
-			for {
-				var doc yaml.Node
-				if dec.Decode(&doc) != nil {
-					break
-				}
-				out = secretScalars(&doc, "", out, 0, map[walked]bool{})
-			}
+			out = append(out, documentSecrets(b)...)
 		}
 	}
 	return out
 }
+
+// documentSecrets returns the secrets of every document in a values file: Helm 4 reads them all, so
+// a later one can hold a password too (review of #122). Helm 3 reads the first and ignores the rest,
+// even one that is not YAML, while yaml.v3 fails on the first document when the next one is broken.
+// After an error each document is therefore read on its own.
+func documentSecrets(b []byte) []string {
+	var out []string
+	dec := yaml.NewDecoder(bytes.NewReader(b))
+	for {
+		var doc yaml.Node
+		err := dec.Decode(&doc)
+		if errors.Is(err, io.EOF) {
+			return out
+		}
+		if err != nil {
+			break
+		}
+		out = secretScalars(&doc, "", out, 0, map[walked]bool{})
+	}
+	for _, part := range documentStart.Split(string(b), -1) {
+		var doc yaml.Node
+		if yaml.Unmarshal([]byte(part), &doc) == nil {
+			out = secretScalars(&doc, "", out, 0, map[walked]bool{})
+		}
+	}
+	return out
+}
+
+// documentStart matches the --- or ... line between two documents.
+var documentStart = regexp.MustCompile(`(?m)^(?:---|\.\.\.)(?:[ \t\r]|$)`)
 
 // walked is a node secretScalars went through, under the key it was under.
 type walked struct {
@@ -460,10 +483,14 @@ func secretScalars(n *yaml.Node, parent string, out []string, depth int, seen ma
 		credMap := credentialCollection(parent)
 		// An item of tokens: [{name: …, host: …, value: …}] is read like an env item: value, password
 		// and token are hidden, name and host stay readable (#199).
-		credItem := false
+		// In apiKeys: [{name: ci, key: …}] key is the API key itself, unless the item names a Secret.
+		credItem, keyItem := false, false
 		if p, ok := strings.CutSuffix(parent, "[]"); ok {
-			credItem = credentialCollection(p)
+			credItem, keyItem = credentialCollection(p), keyCollection(p)
 		}
+		// adminPassword: {value: …} gives the credential beside other ways to set it (existingSecret,
+		// valueFrom). Only the keys that say "this is the value" count; the rest are settings.
+		inCredential := secretKey(parent)
 		// grafana's envRenderSecret: {NAME: value} is rendered into a Secret, so every value is one.
 		allSecret := strings.EqualFold(parent, "envRenderSecret")
 		entries := mappingEntries(n)
@@ -474,14 +501,18 @@ func secretScalars(n *yaml.Node, parent string, out []string, depth int, seen ma
 			if e.key.Value == "name" && e.value.Kind == yaml.ScalarNode && envSecretName(e.value.Value) {
 				envSecret = true
 			}
+			if namesSecret(e.key.Value) && (e.value.Kind != yaml.ScalarNode || e.value.Value != "") {
+				keyItem = false
+			}
 		}
 		for _, e := range entries {
 			k, v := e.key, e.value
 			secret := secretKey(k.Value) || tlsKey(parent, k.Value)
 			switch {
 			case v.Kind == yaml.ScalarNode && (secret || allSecret || (envSecret && k.Value == "value") ||
+				(inCredential && literalKeys[strings.ToLower(k.Value)]) ||
 				(envMap && envSecretName(k.Value)) || (credMap && !credentialReference(k.Value)) ||
-				(credItem && strings.EqualFold(k.Value, "value"))):
+				(credItem && strings.EqualFold(k.Value, "value")) || (keyItem && strings.EqualFold(k.Value, "key"))):
 				out = append(out, scalarForms(v)...)
 				continue
 			case v.Kind == yaml.SequenceNode && (secret || (credMap && !credentialReference(k.Value))):
@@ -569,6 +600,18 @@ func referenceKey(key string) bool {
 	return false
 }
 
+// namesSecret reports whether a key names a Secret, so that a key beside it is the name of an entry
+// in that Secret: secretName, existingSecret, secretRef. Narrower than referenceKey, which also takes
+// username, displayName and path, the settings of a key that is given in place.
+func namesSecret(key string) bool {
+	k := strings.ToLower(key)
+	return strings.HasPrefix(k, "existing") || strings.HasSuffix(k, "ref") || (strings.Contains(k, "secret") && strings.HasSuffix(k, "name"))
+}
+
+// literalKeys are the keys under a credential key that hold the credential itself, as in
+// adminPassword: {value: …, existingSecret: …}.
+var literalKeys = map[string]bool{"value": true, "plain": true, "plaintext": true}
+
 // maxValuesDepth bounds how deep secretScalars follows a values file; real ones stay far below it.
 const maxValuesDepth = 1000
 
@@ -594,12 +637,29 @@ func tlsKey(parent, key string) bool {
 }
 
 // credentialCollection reports whether a values key holds credentials by name, as
-// auth.passwords: {alice: …} and tokens: {ci: …} do. Only a plural key counts: a singular one is
-// a settings block (passwordUpdateJob: {…}, secret: {existingSecret: …, userKey: password}), whose
-// credentials are found by their own keys.
+// auth.passwords: {alice: …}, tokens: {ci: …} and apiKeys: {stripe: …} do. Only a plural key counts:
+// a singular one is a settings block (passwordUpdateJob: {…}, secret: {existingSecret: …,
+// userKey: password}), whose credentials are found by their own keys.
 func credentialCollection(key string) bool {
+	if keyCollection(key) {
+		return true
+	}
 	k := strings.ToLower(key)
 	return secretKey(key) && (strings.HasSuffix(k, "passwords") || strings.HasSuffix(k, "tokens"))
+}
+
+// keyCollections end the names of values keys that hold keys by name, compared without _ and -:
+// apiKeys and openaiApiKeys, accessKeys and s3SecretAccessKeys. secretKeys ends in none of them: it
+// maps keys to the names of keys in a Secret (referenceKey).
+var keyCollections = []string{
+	"apikeys", "accesskeys", "privatekeys", "signingkeys", "encryptionkeys", "masterkeys",
+	"fernetkeys", "accountkeys", "sharedkeys", "hmackeys", "sessionkeys", "licensekeys",
+}
+
+// keyCollection reports whether a values key holds keys by name, as apiKeys: {stripe: …} does.
+func keyCollection(key string) bool {
+	k := strings.NewReplacer("_", "", "-", "").Replace(strings.ToLower(key))
+	return slices.ContainsFunc(keyCollections, func(suffix string) bool { return strings.HasSuffix(k, suffix) })
 }
 
 // credentialReference reports whether a key in a credential map names a Secret or a key in one
